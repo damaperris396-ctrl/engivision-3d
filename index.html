@@ -19,6 +19,7 @@
         }
       }
     </script>
+    <script src="https://js.puter.com/v2/"></script>
     <script type="module" src="./app.js"></script>
   </head>
   <body>
@@ -34,7 +35,21 @@
           <span class="brand-name">engi<span>vision</span></span>
           <span class="brand-version">3D</span>
         </a>
-        <div class="topbar-center"><span class="status-dot"></span> VIEWER READY</div>
+        <nav class="mode-switcher" role="tablist" aria-label="Workspace mode">
+          <button class="mode-tab active" type="button" role="tab" id="mode-tab-cad" data-mode="cad" aria-selected="true" aria-controls="inspector">
+            <svg viewBox="20 20 20 20" fill="none" aria-hidden="true"><path d="m20 22 7 4v8l-7 4-7-4v-8l7-4Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /><path d="m13 26 7 4 7-4m-7 4v8" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" /></svg>
+            CAD Inspector
+          </button>
+          <button class="mode-tab" type="button" role="tab" id="mode-tab-architecture" data-mode="architecture" aria-selected="false" aria-controls="inspector">
+            <svg viewBox="20 20 20 20" fill="none" aria-hidden="true"><path d="M21 29h18M23 29V23l7-5 7 5v6M26 29v-4h3v4" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" /></svg>
+            Architecture Lab
+          </button>
+          <button class="mode-tab" type="button" role="tab" id="mode-tab-automotive" data-mode="automotive" aria-selected="false" aria-controls="inspector">
+            <svg viewBox="20 20 20 20" fill="none" aria-hidden="true"><path d="M21 27.5h18v-4l-2-3.4h-4.6l-2.2-2.6h-4.4l-1.6 2.6H23l-2 3.4v4Zm3-3.5h2m6 0h2" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" /></svg>
+            Automotive Lab
+          </button>
+        </nav>
+        <div class="topbar-center"><span class="status-dot"></span> <span id="viewer-status">VIEWER READY</span></div>
         <div class="topbar-actions">
           <span class="shortcut-hint">DRAG TO ORBIT <kbd>SHIFT</kbd> + DRAG TO PAN</span>
           <button class="icon-button" id="fullscreen-button" type="button" aria-label="Enter fullscreen" title="Fullscreen">
@@ -109,11 +124,53 @@
           </div>
         </section>
 
-        <aside class="inspector" aria-label="Scene controls">
+        <aside class="inspector" id="inspector" aria-label="Scene controls">
           <div class="inspector-header">
-            <div><p class="eyebrow">WORKSPACE</p><h2>Scene inspector</h2></div>
+            <div><p class="eyebrow" id="inspector-eyebrow">WORKSPACE</p><h2 id="inspector-title">Scene inspector</h2></div>
             <button class="more-button" type="button" aria-label="More options" title="More options">···</button>
           </div>
+
+          <section class="panel-section ai-section" id="ai-panel" hidden aria-label="AI concept generation">
+            <div class="ai-tabs" role="tablist" aria-label="Design input">
+              <button class="ai-tab active" type="button" role="tab" id="ai-tab-sketch" data-ai-input="sketch" aria-selected="true">Sketch / Blueprint</button>
+              <button class="ai-tab" type="button" role="tab" id="ai-tab-prompt" data-ai-input="prompt" aria-selected="false">Text Prompt</button>
+            </div>
+            <div class="ai-input-pane" data-ai-pane="sketch">
+              <input id="ai-sketch-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
+              <button class="ai-dropzone" id="ai-sketch-drop" type="button">
+                <img class="ai-dropzone-preview" id="ai-sketch-preview" alt="Uploaded sketch preview" />
+                <span class="ai-dropzone-icon">+</span>
+                <span class="ai-dropzone-title" id="ai-sketch-name">Drop a blueprint or sketch image</span>
+                <span class="ai-dropzone-hint">Click to browse · PNG · JPG · WEBP</span>
+              </button>
+              <p class="ai-pane-note" id="ai-pane-note">Upload an image and optionally describe the concept below.</p>
+            </div>
+            <label class="field-label ai-prompt-label" id="ai-prompt-label" for="ai-prompt">Optional design brief</label>
+            <textarea id="ai-prompt" class="ai-prompt" rows="4" maxlength="900" placeholder="Describe elevation, floors, materials, massing…"></textarea>
+            <button class="ai-generate-button" id="ai-generate" type="button">
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m10 2.5 1.8 5.2 5.2 1.8-5.2 1.8L10 16.5l-1.8-5.2L3 9.5l5.2-1.8L10 2.5Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /><path d="m15.5 13 .7 2.1 2.1.7-2.1.7-.7 2.1-.7-2.1-2.1-.7 2.1-.7.7-2.1Z" fill="currentColor" /></svg>
+              <span id="ai-generate-label">Generate AI Concept</span>
+              <span class="ai-free-chip">FREE · PUTER</span>
+            </button>
+            <div class="ai-status" id="ai-status" role="status" aria-live="polite"><span class="ai-status-dot"></span><span id="ai-status-text">Ready. Add an image or prompt, then generate.</span></div>
+            <div class="ai-result" id="ai-result" hidden>
+              <div class="ai-card">
+                <div class="ai-card-head"><span>AI CONCEPT RENDER</span><span class="ai-card-tag" id="ai-style-tag">PHOTOREAL 3D</span></div>
+                <div class="ai-compare" id="ai-compare">
+                  <img class="ai-compare-after" id="ai-after" alt="AI generated concept render" />
+                  <div class="ai-compare-before" id="ai-compare-before"><img id="ai-before" alt="Uploaded reference sketch" /></div>
+                  <div class="ai-compare-handle" id="ai-compare-handle" role="slider" tabindex="0" aria-label="Before / after comparison" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"><span></span></div>
+                  <span class="ai-compare-label ai-compare-label-before">SKETCH</span>
+                  <span class="ai-compare-label ai-compare-label-after">RENDER</span>
+                </div>
+                <div class="ai-card-actions">
+                  <a class="ai-download-button" id="ai-download" href="#" download="engivision-concept.png" role="button">Download Render</a>
+                  <button class="ai-ghost-button" id="ai-refine" type="button">Refine</button>
+                </div>
+              </div>
+              <div class="ai-breakdown" id="ai-breakdown" aria-live="polite"></div>
+            </div>
+          </section>
 
           <section class="panel-section">
             <div class="section-title"><h3>SCENE</h3><span class="section-index">01</span></div>

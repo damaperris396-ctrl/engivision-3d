@@ -1040,3 +1040,654 @@ document.querySelector("#fullscreen-button").addEventListener("click", async () 
     showToast("Fullscreen is not available in this browser.");
   }
 });
+
+/* =====================================================================
+ * Workspace modes + customer-facing AI concept generation (Puter.js)
+ * The CAD Inspector stays the default mode; Architecture Lab and
+ * Automotive Lab reveal the AI Generation panel in the sidebar and
+ * relabel the scene controls, while every CAD tool keeps working.
+ * ===================================================================== */
+
+const workspaceModes = {
+  cad: {
+    label: "CAD INSPECTOR",
+    eyebrow: "WORKSPACE",
+    title: "Scene inspector",
+    status: "VIEWER READY",
+    project: "PROJECT / SAMPLE ASSEMBLY",
+    modeName: "cad",
+    styleTag: "CAD INSPECTOR",
+    inputNote: "Attach a sketch or blueprint image, add an optional brief, then generate a photorealistic 3D concept render and an AI engineering breakdown.",
+    promptPlaceholder: "Optional: add fit, finish, materials, or dimensional constraints…",
+  },
+  architecture: {
+    label: "ARCHITECTURE LAB",
+    eyebrow: "AI DESIGN WORKSPACE",
+    title: "Architecture Lab",
+    status: "AI LAB READY",
+    project: "PROJECT / ARCHITECTURE LAB",
+    modeName: "architecture",
+    styleTag: "PHOTOREAL 3D",
+    inputNote: "Drop an elevation or floor-plan sketch, or describe the concept in text. The AI proposes the massing, structural system, materials and part list. Drop a GLB/GLTF/OBJ/STL file to inspect it in 3D too.",
+    promptPlaceholder: "e.g. three-storey cantilevered villa, board-formed concrete core, charred timber louvres, glazed atrium…",
+  },
+  automotive: {
+    label: "AUTOMOTIVE LAB",
+    eyebrow: "AI DESIGN WORKSPACE",
+    title: "Automotive Lab",
+    status: "AI LAB READY",
+    project: "PROJECT / AUTOMOTIVE LAB",
+    modeName: "automotive",
+    styleTag: "PHOTOREAL 3D",
+    inputNote: "Drop a car sketch or side-view blueprint, or describe the vehicle in text. The AI proposes the powertrain, body structure, materials and part list. Drop a GLB/GLTF/OBJ/STL file to inspect it in 3D too.",
+    promptPlaceholder: "e.g. mid-engine electric GT, carbon monocoque, active rear wing, 21-inch aero wheels, glass canopy…",
+  },
+};
+
+let activeMode = "cad";
+let sketchFile = null;
+let sketchImageUrl = null;
+let conceptRenderUrl = null;
+let conceptRenderIsObjectUrl = false;
+let lastConcept = null;
+let isGenerating = false;
+let comparePosition = 50;
+let compareDragging = false;
+
+const modeTabs = Array.from(document.querySelectorAll(".mode-tab"));
+const aiPanel = document.querySelector("#ai-panel");
+const aiSketchInput = document.querySelector("#ai-sketch-input");
+const aiSketchDrop = document.querySelector("#ai-sketch-drop");
+const aiSketchName = document.querySelector("#ai-sketch-name");
+const aiPrompt = document.querySelector("#ai-prompt");
+const aiGenerate = document.querySelector("#ai-generate");
+const aiGenerateLabel = document.querySelector("#ai-generate-label");
+const aiStatus = document.querySelector("#ai-status");
+const aiStatusText = document.querySelector("#ai-status-text");
+const aiResult = document.querySelector("#ai-result");
+const aiCompare = document.querySelector("#ai-compare");
+const aiBefore = document.querySelector("#ai-before");
+const aiAfter = document.querySelector("#ai-after");
+const aiCompareBefore = document.querySelector("#ai-compare-before");
+const aiCompareHandle = document.querySelector("#ai-compare-handle");
+const aiDownload = document.querySelector("#ai-download");
+const aiBreakdown = document.querySelector("#ai-breakdown");
+const aiStyleTag = document.querySelector("#ai-style-tag");
+const aiPaneNote = document.querySelector("#ai-pane-note");
+
+function aiSetStatus(state, text) {
+  aiStatus.classList.remove("busy", "error", "done");
+  if (state) aiStatus.classList.add(state);
+  aiStatusText.textContent = text;
+}
+
+function restoreConceptUi() {
+  if (!lastConcept || isGenerating || lastConcept.mode !== activeMode || !conceptRenderUrl) return;
+  aiResult.hidden = false;
+  renderBreakdown(false);
+  aiStatus.classList.remove("busy", "error");
+  aiStatus.classList.add("done");
+  aiStatusText.textContent = "Concept render and AI engineering breakdown ready.";
+}
+
+function getAiModeDefinition() {
+  return workspaceModes[activeMode === "automotive" ? "automotive" : "architecture"];
+}
+
+function setWorkspaceMode(mode) {
+  const definition = workspaceModes[mode] || workspaceModes.cad;
+  activeMode = workspaceModes[mode] ? mode : "cad";
+  modeTabs.forEach((tab) => {
+    const selected = tab.dataset.mode === activeMode;
+    tab.classList.toggle("active", selected);
+    tab.setAttribute("aria-selected", String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+  });
+  document.querySelector(".viewport .eyebrow").textContent = definition.project;
+  document.querySelector("#inspector-eyebrow").textContent = definition.eyebrow;
+  document.querySelector("#inspector-title").textContent = definition.title;
+  const status = document.querySelector("#viewer-status");
+  if (status) status.textContent = definition.status;
+  const isLab = activeMode !== "cad";
+  aiPanel.hidden = !isLab;
+  // A sketch belongs to the lab it was uploaded in; prompt-only tabs ignore any leftover sketch from another lab.
+  const consumeSketch = isLab && document.querySelector(".ai-tab.active")?.dataset.aiInput === "sketch";
+  if (isLab) {
+    if (!consumeSketch && sketchFile) setSketchFile(null);
+    aiStyleTag.textContent = definition.styleTag;
+    aiPaneNote.textContent = definition.inputNote;
+    const promptTab = document.querySelector(".ai-tab.active")?.dataset.aiInput === "prompt";
+    aiPrompt.placeholder = promptTab ? definition.promptPlaceholder.replace(/^e\.g\.\s*/i, "") : definition.promptPlaceholder;
+    restoreConceptUi();
+  } else {
+    // Re-render the current model state so the CAD inspector stays in sync.
+    updateHud();
+    updatePartList();
+  }
+  if (renderer) resize();
+}
+
+function setAiInputTab(tabName) {
+  document.querySelectorAll(".ai-tab").forEach((tab) => {
+    const selected = tab.dataset.aiInput === tabName;
+    tab.classList.toggle("active", selected);
+    tab.setAttribute("aria-selected", String(selected));
+  });
+  document.querySelectorAll(".ai-input-pane").forEach((pane) => {
+    pane.hidden = pane.dataset.aiPane !== tabName;
+  });
+  const promptTab = tabName === "prompt";
+  // Switching to the text-only prompt tab detaches any sketch so generation stays text-only.
+  if (promptTab && sketchFile) setSketchFile(null);
+  updateCompareAvailability();
+  const definition = getAiModeDefinition();
+  document.querySelector("#ai-prompt-label").textContent = promptTab ? "Describe your concept" : "Optional design brief";
+  aiPrompt.placeholder = promptTab
+    ? definition.promptPlaceholder.replace(/^e\.g\.\s*/i, "")
+    : definition.promptPlaceholder;
+}
+
+function setSketchFile(file) {
+  if (!file) {
+    sketchFile = null;
+    if (sketchImageUrl) URL.revokeObjectURL(sketchImageUrl);
+    sketchImageUrl = null;
+    aiSketchDrop.classList.remove("has-image");
+    aiSketchName.textContent = "Drop a blueprint or sketch image";
+    aiBefore.removeAttribute("src");
+    return;
+  }
+  if (!/^image\//.test(file.type) && !/\.(png|jpe?g|webp|gif)$/i.test(file.name)) {
+    showToast("Choose an image file (PNG, JPG, WEBP).");
+    return;
+  }
+  sketchFile = file;
+  if (sketchImageUrl) URL.revokeObjectURL(sketchImageUrl);
+  sketchImageUrl = URL.createObjectURL(file);
+  aiSketchDrop.classList.add("has-image");
+  aiSketchName.textContent = file.name;
+  const preview = document.querySelector("#ai-sketch-preview");
+  if (preview) preview.src = sketchImageUrl;
+  aiBefore.src = sketchImageUrl;
+}
+
+function setComparePosition(value) {
+  comparePosition = Math.max(0, Math.min(100, Number(value)));
+  aiCompareBefore.style.clipPath = `inset(0 ${100 - comparePosition}% 0 0)`;
+  aiCompareHandle.style.left = `${comparePosition}%`;
+  aiCompareHandle.setAttribute("aria-valuenow", String(Math.round(comparePosition)));
+}
+
+function updateCompareAvailability() {
+  aiCompare.classList.toggle("single", !sketchFile);
+  aiCompareBefore.style.display = sketchFile ? "" : "none";
+  aiCompareHandle.style.display = sketchFile ? "" : "none";
+}
+
+function setConceptRender(url, isObjectUrl) {
+  if (conceptRenderIsObjectUrl && conceptRenderUrl) URL.revokeObjectURL(conceptRenderUrl);
+  conceptRenderUrl = url;
+  conceptRenderIsObjectUrl = Boolean(isObjectUrl);
+  if (url) {
+    aiAfter.src = url;
+    aiAfter.hidden = false;
+    aiDownload.href = url;
+    aiDownload.setAttribute("download", `engivision-${activeMode === "automotive" ? "automotive" : "architecture"}-concept.png`);
+    aiDownload.removeAttribute("aria-disabled");
+    setComparePosition(sketchFile ? 50 : 100);
+    updateCompareAvailability();
+  } else {
+    aiDownload.setAttribute("aria-disabled", "true");
+  }
+}
+
+function markdownToText(markdown) {
+  return String(markdown || "")
+    .replace(/```[\s\S]*?```/g, (block) => block.replace(/```[a-z]*\n?/gi, ""))
+    .replace(/\r/g, "");
+}
+
+function parseBreakdown(text) {
+  const result = {
+    title: "",
+    summary: "",
+    specs: [],
+    materials: [],
+    parts: [],
+  };
+  const lines = markdownToText(text).split("\n");
+  let section = "summary";
+  lines.forEach((rawLine) => {
+    const line = rawLine.trim();
+    if (!line) return;
+    const heading = line.match(/^#{1,6}\s+(.+)$/);
+    if (heading) {
+      const name = heading[1].toLowerCase();
+      if (/spec|performance|structural|mechanical|dimension/.test(name)) section = "specs";
+      else if (/material/.test(name)) section = "materials";
+      else if (/part|component|bill/.test(name)) section = "parts";
+      else section = "summary";
+      return;
+    }
+    const boldHeading = line.match(/^\*\*(.+?)\*\*:?$/);
+    if (boldHeading && /spec|performance|structural|mechanical|dimension/i.test(boldHeading[1]) && !line.includes(":")) {
+      section = "specs";
+      return;
+    }
+    if (/^\*\*(specifications?|engineering breakdown|key specs)\*\*:?$/i.test(line)) { section = "specs"; return; }
+    if (/^\*\*(materials?|finishes?)\*\*:?$/i.test(line)) { section = "materials"; return; }
+    if (/^\*\*(part list|components?|bill of materials|parts)\*\*:?$/i.test(line)) { section = "parts"; return; }
+    const item = line.match(/^[-*•]\s+(.+)$/);
+    const text2 = item ? item[1] : line;
+    if (section === "specs") {
+      const kv = text2.match(/^\*{0,2}([^:*]{1,48}?)\*{0,2}\s*[:—–-]\s*(.+)$/);
+      if (kv) result.specs.push([kv[1].replace(/[`*]/g, "").trim(), kv[2].replace(/[`*]/g, "").trim()]);
+      else if (!result.summary) result.summary = text2.replace(/[`*]/g, "");
+    } else if (section === "materials") {
+      if (item) result.materials.push(text2.replace(/[`*]/g, ""));
+      else result.materials.push(text2.replace(/[`*]/g, ""));
+    } else if (section === "parts") {
+      const clean = text2.replace(/[`*]/g, "").replace(/^\d+[.)]?\s*/, "");
+      const parts = clean.split(/[;|]/).map((entry) => entry.trim()).filter(Boolean);
+      parts.forEach((entry) => {
+        const match = entry.match(/^(.+?)\s*[—–-]\s*(.+)$/);
+        const name = (match ? match[1] : entry).trim();
+        const note = match ? match[2].trim() : "";
+        const qtyMatch = name.match(/(\d+)\s*[x×]\s*/i);
+        const qty = qtyMatch ? qtyMatch[1] : "";
+        result.parts.push({ name: qtyMatch ? name.replace(qtyMatch[0], "").trim() : name, qty, note });
+      });
+    } else if (!result.summary) {
+      result.summary = text2;
+    }
+  });
+  if (!result.specs.length && !result.materials.length && !result.parts.length && result.summary) {
+    return { ...result, fallback: result.summary };
+  }
+  return result;
+}
+
+function renderBreakdown(loading) {
+  aiBreakdown.replaceChildren();
+  if (loading) {
+    aiBreakdown.innerHTML = `
+      <div class="ai-block"><div class="ai-block-head"><span>AI ENGINEERING BREAKDOWN</span><span>THINKING…</span></div><div class="ai-block-loading">Analysing concept, materials and parts…</div></div>`;
+    return;
+  }
+  if (!lastConcept) return;
+  const breakdown = lastConcept.breakdown;
+  const blocks = [];
+  if (breakdown.fallback) {
+    const block = document.createElement("div");
+    block.className = "ai-block";
+    const head = document.createElement("div");
+    head.className = "ai-block-head";
+    head.innerHTML = "<span>CONCEPT SUMMARY</span><span>AI</span>";
+    const body = document.createElement("p");
+    body.textContent = breakdown.fallback;
+    block.append(head, body);
+    blocks.push(block);
+  }
+  if (breakdown.specs.length) {
+    const block = document.createElement("div");
+    block.className = "ai-block";
+    block.innerHTML = `<div class="ai-block-head"><span>STRUCTURAL / MECHANICAL SPECS</span><span>${String(breakdown.specs.length).padStart(2, "0")}</span></div>`;
+    const list = document.createElement("dl");
+    list.className = "ai-spec-list";
+    breakdown.specs.forEach(([key, value]) => {
+      const dt = document.createElement("dt");
+      dt.textContent = key;
+      const dd = document.createElement("dd");
+      dd.textContent = value;
+      list.append(dt, dd);
+    });
+    block.append(list);
+    blocks.push(block);
+  }
+  if (breakdown.materials.length) {
+    const block = document.createElement("div");
+    block.className = "ai-block";
+    block.innerHTML = `<div class="ai-block-head"><span>MATERIALS</span><span>${String(breakdown.materials.length).padStart(2, "0")}</span></div>`;
+    const list = document.createElement("ul");
+    list.className = "ai-material-list";
+    breakdown.materials.forEach((material) => {
+      const item = document.createElement("li");
+      item.textContent = material;
+      list.append(item);
+    });
+    block.append(list);
+    blocks.push(block);
+  }
+  if (breakdown.parts.length) {
+    const block = document.createElement("div");
+    block.className = "ai-block";
+    block.innerHTML = `<div class="ai-block-head"><span>PART LIST</span><span>${String(breakdown.parts.length).padStart(2, "0")}</span></div>`;
+    const list = document.createElement("div");
+    list.className = "ai-part-list";
+    breakdown.parts.forEach((part, index) => {
+      const row = document.createElement("div");
+      row.className = "ai-part-row";
+      const idx = document.createElement("span");
+      idx.className = "ai-part-index";
+      idx.textContent = String(index + 1).padStart(2, "0");
+      const name = document.createElement("span");
+      name.className = "ai-part-name";
+      name.textContent = part.name;
+      if (part.note) {
+        const note = document.createElement("span");
+        note.className = "ai-part-note";
+        note.textContent = part.note;
+        name.append(note);
+      }
+      const qty = document.createElement("span");
+      qty.className = "ai-part-qty";
+      qty.textContent = part.qty ? `×${part.qty}` : "";
+      row.append(idx, name, qty);
+      list.append(row);
+    });
+    block.append(list);
+    blocks.push(block);
+  }
+  blocks.forEach((block) => aiBreakdown.append(block));
+}
+
+function buildConceptPrompts(mode, promptText, hasSketch) {
+  const subject = mode === "automotive"
+    ? "an automotive vehicle concept"
+    : "an architectural building concept";
+  const sketchClause = hasSketch
+    ? "The attached 2D sketch/blueprint is the reference. Keep its silhouette, proportions and key massing, and turn it into a photorealistic 3D concept render."
+    : "No sketch was supplied, so realise the written brief as a photorealistic 3D concept render.";
+  const imagePrompt = [
+    `Create a photorealistic 3D concept render of ${subject}.`,
+    sketchClause,
+    promptText ? `Design brief: ${promptText}` : "",
+    "Studio product photography, dramatic softbox lighting, dark graphite studio backdrop, 3/4 three-quarter hero view, high detail, sharp focus, no text, no watermarks, no people.",
+  ].filter(Boolean).join(" ");
+
+  const chatPrompt = [
+    `You are a senior ${mode === "automotive" ? "automotive chassis and powertrain" : "structural and architectural"} engineer.`,
+    `Produce an engineering breakdown for the following ${mode === "automotive" ? "vehicle" : "building"} concept.`,
+    promptText ? `Concept brief: ${promptText}` : "Concept brief: derive a coherent concept from the title.",
+    hasSketch ? "A 2D sketch/blueprint was provided as reference." : "",
+    "Respond in plain text with exactly these four sections and nothing else:",
+    "## Overview",
+    "One short sentence.",
+    "## Structural / Mechanical Specs",
+    "6 to 8 bullet lines in the format `Key: value` (dimensions, weight, load, power, tolerances, etc.).",
+    "## Materials",
+    "4 to 6 bullet lines naming material and finish.",
+    "## Part List",
+    "6 to 10 bullet lines in the format `Part name - quantity and short note`.",
+  ].filter(Boolean).join("\n");
+
+  return { imagePrompt, chatPrompt };
+}
+
+function puterReady() {
+  return typeof window.puter !== "undefined" && window.puter && window.puter.ai;
+}
+
+async function puterTxt2Img(prompt, imageFile) {
+  if (!window.puter.ai.txt2img) throw new Error("Puter image generation is unavailable. Try reloading the page.");
+  let result;
+  // With a sketch attached, pass it as the reference image when the SDK supports it,
+  // and fall back to text-only generation if the image argument is rejected.
+  if (imageFile) {
+    try {
+      result = await window.puter.ai.txt2img(prompt, { image: imageFile });
+    } catch (error) {
+      result = await window.puter.ai.txt2img(prompt);
+    }
+  } else {
+    result = await window.puter.ai.txt2img(prompt);
+  }
+  if (!result) throw new Error("Puter image generation returned no image.");
+  if (typeof result === "string") return result;
+  if (typeof result.src === "string" && result.src) return result.src;
+  if (typeof result.toDataURL === "function") return result.toDataURL("image/png");
+  throw new Error("Puter image generation returned an unsupported result.");
+}
+
+async function puterChat(prompt) {
+  if (!window.puter.ai.chat) throw new Error("Puter AI chat is unavailable. Try reloading the page.");
+  const response = await window.puter.ai.chat(prompt);
+  if (typeof response === "string") return response;
+  if (response?.text) return response.text;
+  if (response?.message?.content) {
+    const content = response.message.content;
+    if (typeof content === "string") return content;
+    if (Array.isArray(content)) return content.map((part) => (typeof part === "string" ? part : part?.text || "")).join("\n");
+  }
+  if (Array.isArray(response)) {
+    return response.map((entry) => (typeof entry === "string" ? entry : entry?.text || entry?.message?.content || "")).join("\n");
+  }
+  return String(response ?? "");
+}
+
+function svgFallbackRender(title, subtitle) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900">
+    <defs>
+      <linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#20242b"/><stop offset="1" stop-color="#111318"/></linearGradient>
+      <radialGradient id="glow" cx="50%" cy="42%" r="60%"><stop offset="0" stop-color="#b6f36a" stop-opacity=".28"/><stop offset="1" stop-color="#b6f36a" stop-opacity="0"/></radialGradient>
+    </defs>
+    <rect width="1200" height="900" fill="url(#g)"/>
+    <rect width="1200" height="900" fill="url(#glow)"/>
+    <g stroke="#3a3e48" stroke-width="1" opacity=".55">
+      <path d="M0 650 H1200 M0 700 H1200 M0 750 H1200 M0 800 H1200 M0 850 H1200"/>
+      <path d="M150 560 L520 250 L900 350 L1050 600 L720 720 Z" fill="none" stroke="#b6f36a" stroke-width="3" opacity=".85"/>
+      <path d="M150 560 L720 720 M520 250 L720 720 M900 350 L720 720" stroke="#b6f36a" stroke-width="2" opacity=".6"/>
+    </g>
+    <text x="600" y="430" text-anchor="middle" font-family="monospace" font-size="26" fill="#e8e9ed">${title}</text>
+    <text x="600" y="465" text-anchor="middle" font-family="monospace" font-size="14" fill="#818692">${subtitle}</text>
+  </svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+async function generateConcept() {
+  if (isGenerating) return;
+  const promptText = aiPrompt.value.trim();
+  if (!sketchFile && !promptText) {
+    aiSetStatus("error", "Add a blueprint/sketch image or enter a text prompt first.");
+    (sketchFile ? aiPrompt : aiSketchDrop).focus?.();
+    return;
+  }
+  if (!puterReady()) {
+    aiSetStatus("error", "AI service is not loaded. Check your connection and reload the page.");
+    return;
+  }
+  isGenerating = true;
+  aiGenerate.disabled = true;
+  aiGenerate.classList.add("loading");
+  aiGenerateLabel.textContent = "Generating concept…";
+  aiSetStatus("busy", sketchFile
+    ? "Generating photorealistic concept render from your sketch…"
+    : "Generating photorealistic concept render from your prompt…");
+  aiResult.hidden = false;
+  aiBreakdown.replaceChildren();
+  renderBreakdown(true);
+  const mode = activeMode === "automotive" ? "automotive" : "architecture";
+  const modeLabel = workspaceModes[mode].label;
+  const prompts = buildConceptPrompts(mode, promptText, Boolean(sketchFile));
+
+  let renderUrl = null;
+  let imageError = null;
+  let chatText = "";
+  let chatError = null;
+
+  // Run both AI calls together: the render is the visual, the chat is the breakdown.
+  const imagePromise = puterTxt2Img(prompts.imagePrompt, sketchFile).catch((error) => {
+    imageError = error;
+    return null;
+  });
+  const chatPromise = puterChat(prompts.chatPrompt).catch((error) => {
+    chatError = error;
+    return "";
+  });
+  renderUrl = await imagePromise;
+  if (!renderUrl) {
+    const safeTitle = modeLabel + " CONCEPT";
+    const safeSub = "AI RENDER UNAVAILABLE - SHOWING 3D VIEW";
+    renderUrl = svgFallbackRender(safeTitle, safeSub);
+    aiSetStatus("busy", "Image service unavailable. Showing a fallback concept preview…");
+  }
+  setConceptRender(renderUrl, renderUrl.startsWith("blob:"));
+  aiStyleTag.textContent = workspaceModes[mode].styleTag;
+  aiCompare.classList.toggle("single", !sketchFile);
+  updateCompareAvailability();
+
+  chatText = await chatPromise;
+  if (!chatText && chatError) {
+    chatText = `## Overview\nThe AI could not build a full breakdown for this concept (${chatError.message || "service error"}).`;
+  } else if (!chatText) {
+    chatText = "## Overview\nNo breakdown was returned for this concept.";
+  }
+  lastConcept = { breakdown: parseBreakdown(chatText), mode, prompt: promptText };
+  renderBreakdown(false);
+
+  if (imageError && !chatError) {
+    aiSetStatus("done", "Concept preview and engineering breakdown ready (image service fallback used).");
+  } else if (chatError && !imageError) {
+    aiSetStatus("done", "Concept render ready. Breakdown used a short fallback.");
+  } else if (imageError && chatError) {
+    aiSetStatus("error", "AI service could not be reached. Check your connection and try again.");
+  } else {
+    aiSetStatus("done", "Concept render and AI engineering breakdown ready.");
+  }
+  isGenerating = false;
+  aiGenerate.disabled = false;
+  aiGenerate.classList.remove("loading");
+  aiGenerateLabel.textContent = "Generate AI Concept";
+}
+
+// Mode switching
+modeTabs.forEach((tab) => {
+  tab.addEventListener("click", () => setWorkspaceMode(tab.dataset.mode));
+});
+modeTabs.forEach((tab, index) => {
+  tab.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+    event.preventDefault();
+    const next = (index + (event.key === "ArrowRight" ? 1 : -1) + modeTabs.length) % modeTabs.length;
+    const target = modeTabs[next];
+    target.focus();
+    setWorkspaceMode(target.dataset.mode);
+  });
+});
+
+// AI input tabs
+document.querySelectorAll(".ai-tab").forEach((tab) => {
+  tab.addEventListener("click", () => setAiInputTab(tab.dataset.aiInput));
+});
+
+// Sketch upload: file picker + drag and drop on the dropzone
+aiSketchDrop.addEventListener("click", () => aiSketchInput.click());
+aiSketchInput.addEventListener("change", (event) => {
+  if (event.target.files.length) setSketchFile(event.target.files[0]);
+  aiSketchInput.value = "";
+});
+["dragenter", "dragover"].forEach((type) => {
+  aiSketchDrop.addEventListener(type, (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    aiSketchDrop.classList.add("dragging");
+  });
+});
+["dragleave", "drop"].forEach((type) => {
+  aiSketchDrop.addEventListener(type, (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    aiSketchDrop.classList.remove("dragging");
+  });
+});
+aiSketchDrop.addEventListener("drop", (event) => {
+  const files = event.dataTransfer?.files;
+  if (!files?.length) return;
+  const modelFile = Array.from(files).find((file) => /\.(glb|gltf|obj|stl)$/i.test(file.name));
+  if (modelFile && files.length === 1) {
+    // A 3D model dropped on the sketch zone is handed to the CAD loader.
+    setWorkspaceMode("cad");
+    loadCustomModel(files);
+    return;
+  }
+  const imageFile = Array.from(files).find((file) => /^image\//.test(file.type) || /\.(png|jpe?g|webp|gif)$/i.test(file.name));
+  if (imageFile) setSketchFile(imageFile);
+});
+
+// Generate + refine buttons
+aiGenerate.addEventListener("click", generateConcept);
+document.querySelector("#ai-refine")?.addEventListener("click", generateConcept);
+
+// Before / after comparison slider (pointer + keyboard)
+aiCompare.addEventListener("pointerdown", (event) => {
+  if (aiCompare.classList.contains("single")) return;
+  if (event.target === aiCompareHandle || event.target.closest?.("#ai-compare-handle")) {
+    aiCompareHandle.focus?.();
+  }
+  compareDragging = true;
+  try {
+    // Capture on the event target (the track or the handle) so dragging can leave the card.
+    event.target.setPointerCapture?.(event.pointerId);
+  } catch (error) {
+    // Non-active pointer id: dragging still works within the slider via window handlers.
+  }
+  const rect = aiCompare.getBoundingClientRect();
+  setComparePosition(((event.clientX - rect.left) / rect.width) * 100);
+});
+const moveCompare = (event) => {
+  if (!compareDragging) return;
+  const rect = aiCompare.getBoundingClientRect();
+  setComparePosition(((event.clientX - rect.left) / rect.width) * 100);
+};
+window.addEventListener("pointermove", moveCompare);
+["pointerup", "pointercancel"].forEach((type) => {
+  window.addEventListener(type, () => { compareDragging = false; });
+});
+aiCompareHandle.addEventListener("keydown", (event) => {
+  if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+    event.preventDefault();
+    setComparePosition(comparePosition + (event.key === "ArrowRight" ? 5 : -5));
+  } else if (event.key === "Home") {
+    setComparePosition(0);
+  } else if (event.key === "End") {
+    setComparePosition(100);
+  }
+});
+
+// Download render: keep the native anchor download, but if the AI returned a remote
+// URL that the browser cannot download cross-origin, fetch it into a blob first.
+aiDownload.addEventListener("click", async (event) => {
+  if (!conceptRenderUrl || aiDownload.getAttribute("aria-disabled") === "true") {
+    event.preventDefault();
+    return;
+  }
+  if (conceptRenderUrl.startsWith("blob:") || conceptRenderUrl.startsWith("data:")) return;
+  event.preventDefault();
+  try {
+    const response = await fetch(conceptRenderUrl);
+    const blob = await response.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = objectUrl;
+    link.download = aiDownload.getAttribute("download") || "engivision-concept.png";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 4000);
+  } catch (error) {
+    window.open(conceptRenderUrl, "_blank", "noopener");
+  }
+});
+
+// Expose a tiny hook for automated checks and future integrations.
+window.__engivision = {
+  setWorkspaceMode,
+  generateConcept,
+  getMode: () => activeMode,
+  getLastConcept: () => lastConcept,
+};
+
+// Initial state: CAD Inspector is the default mode.
+setWorkspaceMode("cad");
+updateCompareAvailability();
+aiSetStatus("", "Ready. Add an image or prompt, then generate.");
