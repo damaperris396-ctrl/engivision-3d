@@ -1691,3 +1691,63 @@ window.__engivision = {
 setWorkspaceMode("cad");
 updateCompareAvailability();
 aiSetStatus("", "Ready. Add an image or prompt, then generate.");
+
+/* ---------- Puter auth: Connect Puter button ---------- */
+const puterConnect = document.querySelector("#puter-connect");
+const puterLabel = document.querySelector("#puter-label");
+
+function setPuterConnected(username) {
+  const name = String(username || "").replace(/^@+/, "").trim();
+  if (!name) return;
+  puterConnect.classList.add("connected");
+  puterLabel.textContent = `@${name}`;
+  puterConnect.title = `Signed in to Puter as @${name}`;
+  puterConnect.setAttribute("aria-label", `Connected to Puter as @${name}`);
+}
+
+async function refreshPuterSession() {
+  if (typeof puter === "undefined" || !puter.auth) return;
+  try {
+    if (!puter.auth.isSignedIn()) return;
+    const user = await puter.auth.getUser();
+    if (user?.username) setPuterConnected(user.username);
+  } catch (error) {
+    console.warn("Unable to read the Puter session.", error);
+  }
+}
+
+if (puterConnect) {
+  puterConnect.addEventListener("click", async () => {
+    if (typeof puter === "undefined" || !puter.auth) {
+      showToast("Puter is not available. Check your connection and reload.");
+      return;
+    }
+    if (puter.auth.isSignedIn?.()) {
+      await refreshPuterSession();
+      return;
+    }
+    puterConnect.disabled = true;
+    const previousLabel = puterLabel.textContent;
+    puterLabel.textContent = "Connecting…";
+    try {
+      await puter.auth.signIn();
+      const user = await puter.auth.getUser();
+      if (user?.username) {
+        setPuterConnected(user.username);
+        showToast(`Connected to Puter as @${user.username}`);
+      } else {
+        puterLabel.textContent = previousLabel;
+        showToast("Signed in, but no Puter username was returned.");
+      }
+    } catch (error) {
+      console.error("Puter sign-in failed.", error);
+      puterLabel.textContent = previousLabel;
+      showToast("Puter sign-in was cancelled or failed.");
+    } finally {
+      puterConnect.disabled = false;
+    }
+  });
+  // Keep the button in sync if the user returns to this tab after signing in elsewhere.
+  window.addEventListener("focus", () => { refreshPuterSession(); });
+  refreshPuterSession();
+}
