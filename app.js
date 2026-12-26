@@ -11,6 +11,12 @@ const webglError = document.querySelector("#webgl-error");
 const modelSelect = document.querySelector("#model-select");
 const fileInput = document.querySelector("#model-file-input");
 const sectionPlane = new THREE.Plane(new THREE.Vector3(1, 0, 0), 0);
+const sectionPlaneBack = new THREE.Plane(new THREE.Vector3(-1, 0, 0), 0);
+const sectionAxes = {
+  x: new THREE.Vector3(1, 0, 0),
+  y: new THREE.Vector3(0, 1, 0),
+  z: new THREE.Vector3(0, 0, 1),
+};
 const scene = new THREE.Scene();
 scene.background = new THREE.Color("#171a20");
 
@@ -106,6 +112,7 @@ let activeModelIsCustom = false;
 let materialModeEnabled = true;
 let modelMeshes = [];
 let explosionEntries = [];
+let explodeAmount = 0;
 let modelBounds = new THREE.Box3();
 let modelDiameter = 3;
 let selectedMesh = null;
@@ -209,9 +216,10 @@ function updateHud() {
     document.querySelector("#part-count").textContent = modelMeshes.length.toLocaleString();
     return;
   }
-  modelBounds.copy(bounds);
-  const size = bounds.getSize(new THREE.Vector3());
-  modelDiameter = Math.max(size.x, size.y, size.z, 0.001);
+  const atRest = explodeAmount <= 0.001;
+  if (atRest) modelBounds.copy(bounds);
+  const size = atRest ? modelBounds.getSize(new THREE.Vector3()) : bounds.getSize(new THREE.Vector3());
+  if (atRest) modelDiameter = Math.max(size.x, size.y, size.z, 0.001);
   let triangles = 0;
   let vertices = 0;
   modelMeshes.forEach((object) => {
@@ -319,23 +327,29 @@ function refreshModelData() {
   activeModel.traverse((object) => {
     if (object.isMesh && object.geometry) modelMeshes.push(object);
   });
-  const modelCenter = getModelBounds().getCenter(new THREE.Vector3());
+  const baseBounds = getModelBounds();
+  modelBounds.copy(baseBounds);
+  const modelCenter = baseBounds.getCenter(new THREE.Vector3());
+  const rootInverse = activeModel.matrixWorld.clone().invert();
   explosionEntries = modelMeshes.map((object, index) => {
-    const center = new THREE.Box3().setFromObject(object).getCenter(new THREE.Vector3());
-    const direction = center.sub(modelCenter);
+    const objectBounds = new THREE.Box3().setFromObject(object);
+    const center = objectBounds.getCenter(new THREE.Vector3());
+    const direction = center.clone().sub(modelCenter);
     if (direction.lengthSq() < 1e-8) {
       const angle = index * 2.399963;
       direction.set(Math.cos(angle), (index % 3) - 1, Math.sin(angle));
     }
-    direction.normalize();
-    const world = object.matrixWorld;
+    const size = objectBounds.getSize(new THREE.Vector3());
     return {
       object,
       parent: object.parent,
-      baseWorldMatrix: world.clone(),
-      basePosition: object.position.clone(),
-      baseWorldPosition: object.getWorldPosition(new THREE.Vector3()),
-      direction,
+      baseMatrix: object.matrix.clone(),
+      baseParentMatrix: object.parent ? object.parent.matrixWorld.clone() : null,
+      baseWorldCenter: center.clone(),
+      baseSize: Math.max(size.x, size.y, size.z),
+      direction: direction.normalize(),
+      rootDirection: direction.transformDirection(rootInverse).normalize(),
+      delay: 1 - Math.min(1, center.clone().sub(modelCenter).length() / Math.max(modelDiameter, 0.001)),
     };
   });
   const wireframe = document.querySelector("#wireframe-toggle").checked;
@@ -403,59 +417,106 @@ function selectMesh(object) {
       highlight.color.lerp(new THREE.Color(0x85e65a), 0.45);
     }
     setCustomMaterialMode(highlight, materialModeEnabled);
-    highlight.clippingPlanes = sectionEnabled ? [sectionPlane] : [];
+    highlight.side = THREE.DoubleSide;
     return highlight;
   });
   object.material = Array.isArray(selectedOriginalMaterials)
     ? selectedHighlightMaterials
     : selectedHighlightMaterials[0];
+  applySectionToObject(object);
   document.querySelector("#object-name").textContent = partName;
   document.querySelector("#measurement-title").textContent = partName;
   updateHudSelection();
   updateSelectionList();
 }
 
-function applySection() {
-  const axes = {
-    x: new THREE.Vector3(1, 0, 0),
-    y: new THREE.Vector3(0, 1, 0),
-    z: new THREE.Vector3(0, 0, 1),
-  };
-  const min = modelBounds.min[sectionAxis];
-  const max = modelBounds.max[sectionAxis];
-  const percent = Number(document.querySelector("#section-range").value) / 100;
-  sectionPlane.normal.copy(axes[sectionAxis]);
-  sectionPlane.constant = -(min + (max - min) * percent);
-  activeModel.traverse((object) => {
-    if (!object.isMesh) return;
-    const materials = Array.isArray(object.material) ? object.material : [object.material];
-    materials.forEach((entry) => {
-      entry.clippingPlanes = sectionEnabled ? [sectionPlane] : [];
-      entry.needsUpdate = true;
-    });
-  });
-  document.querySelector("#section-range").disabled = !sectionEnabled;
-  document.querySelector("#section-value").value = `${Math.round(percent * 100)}%`;
+const sectionPlanes = [sectionPlane, sectionPlaneBack];
+function getSectionPlanes() {
+  return sectionPlanes;
 }
 
-function applyExplosion(value) {
-  const amount = Number(value) / 100;
-  explosionEntries.forEach((entry) => {
-    if (!entry.object.parent) return;
-    const targetWorld = entry.baseWorldPosition.clone()
-      .addScaledVector(entry.direction, amount * modelDiameter * 0.72);
-    entry.parent.updateWorldMatrix(true, false);
-    entry.object.position.copy(entry.parent.worldToLocal(targetWorld));
-    if (amount === 0) {
-      const parentInverse = new THREE.Matrix4().copy(entry.parent.matrixWorld).invert();
-      const localMatrix = new THREE.Matrix4().multiplyMatrices(parentInverse, entry.baseWorldMatrix);
-      localMatrix.decompose(entry.object.position, entry.object.quaternion, entry.object.scale);
-    }
+function getSectionCut() {
+  const min = modelBounds.min[sectionAxis];
+  const max = modelBounds.max[sectionAxis];
+  return min + (max - min) * (Number(document.querySelector("#section-range").value) / 100);
+}
+
+function applySectionToObject(object) {
+  if (!object.isMesh) return;
+  const planes = sectionEnabled ? getSectionPlanes() : [];
+  const materials = Array.isArray(object.material) ? object.material : [object.material];
+  materials.forEach((entry) => {
+    if (!entry) return;
+    entry.clippingPlanes = planes;
+    entry.clipShadows = sectionEnabled;
+    entry.needsUpdate = true;
   });
-  document.querySelector("#explode-value").value = `${Math.round(amount * 100)}%`;
-  clearMeasurement();
+}
+
+function applySection() {
+  const cut = getSectionCut();
+  const axis = sectionAxes[sectionAxis];
+  sectionPlane.normal.copy(axis);
+  sectionPlane.constant = -cut;
+  sectionPlaneBack.normal.copy(axis).negate();
+  sectionPlaneBack.constant = cut;
+  activeModel.traverse((object) => applySectionToObject(object));
+  document.querySelector("#section-range").disabled = !sectionEnabled;
+  document.querySelector("#section-value").value = `${Math.round(Number(document.querySelector("#section-range").value))}%`;
+  document.querySelector("#render-mode-badge").textContent = sectionEnabled
+    ? `SECTION ${sectionAxis.toUpperCase()}`
+    : (document.querySelector("#wireframe-toggle").checked
+      ? "WIREFRAME"
+      : (materialModeEnabled ? "PBR MATERIAL" : "CLAY MATERIAL"));
+}
+function setExplosionHeight(value) {
+  if (!Number.isFinite(value)) value = 0;
+  explodeAmount = THREE.MathUtils.clamp(value, 0, 1);
+  const distance = modelDiameter * 0.9;
+  explosionEntries.forEach((entry) => {
+    const { object, parent } = entry;
+    if (!object.parent) return;
+    const eased = THREE.MathUtils.smootherstep(explodeAmount, 0, 1);
+    const offsetWorld = entry.rootDirection.clone().multiplyScalar(eased * distance);
+    const worldMatrix = entry.baseParentMatrix.clone().multiply(entry.baseMatrix);
+    const origin = new THREE.Vector3().setFromMatrixPosition(worldMatrix).add(offsetWorld);
+    worldMatrix.setPosition(origin);
+    parent.updateWorldMatrix(true, false);
+    const localMatrix = new THREE.Matrix4().multiplyMatrices(new THREE.Matrix4().copy(parent.matrixWorld).invert(), worldMatrix);
+    localMatrix.decompose(object.position, object.quaternion, object.scale);
+  });
+  document.querySelector("#explode-value").value = `${Math.round(explodeAmount * 100)}%`;
   updateHud();
   if (sectionEnabled) applySection();
+}
+
+let explodeAnimation = null;
+
+function applyExplosion(value) {
+  const target = THREE.MathUtils.clamp(Number(value) / 100, 0, 1);
+  document.querySelector("#explode-value").value = `${Math.round(target * 100)}%`;
+  clearMeasurement();
+  if (explodeAnimation) cancelAnimationFrame(explodeAnimation);
+  explodeAnimation = null;
+  const prefersReducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  if (explodeAmount === target || prefersReducedMotion) {
+    setExplosionHeight(target);
+    return;
+  }
+  const startedAt = performance.now();
+  const from = explodeAmount;
+  const duration = 260;
+  const tick = (now) => {
+    const progress = Math.min((now - startedAt) / duration, 1);
+    const eased = 1 - (1 - progress) ** 3;
+    setExplosionHeight(from + (target - from) * eased);
+    if (progress < 1) explodeAnimation = requestAnimationFrame(tick);
+    else {
+      explodeAnimation = null;
+      if (sectionEnabled) applySection();
+    }
+  };
+  explodeAnimation = requestAnimationFrame(tick);
 }
 
 function disposeObjectTree(root, disposeMaterials) {
@@ -490,7 +551,7 @@ function replaceActiveModel(nextModel, isCustom) {
   document.querySelector("#explode-range").value = "0";
   document.querySelector("#explode-value").value = "0%";
   refreshModelData();
-  if (sectionEnabled) applySection();
+  applySection();
   const center = modelBounds.getCenter(new THREE.Vector3());
   controls?.target.copy(center);
   animateCamera("iso");
@@ -558,7 +619,7 @@ function setModel(name) {
   currentModelLabel = definition.object;
   document.querySelector("#object-name").textContent = definition.object;
   refreshModelData();
-  if (sectionEnabled) applySection();
+  applySection();
   controls?.target.copy(modelBounds.getCenter(new THREE.Vector3()));
   animateCamera("iso");
 }
@@ -832,7 +893,9 @@ document.querySelector("#wireframe-toggle").addEventListener("change", (event) =
       : [];
     [...surfaces, ...originals].forEach((surface) => { surface.wireframe = event.target.checked; });
   });
-  document.querySelector("#render-mode-badge").textContent = event.target.checked ? "WIREFRAME" : "PBR MATERIAL";
+  document.querySelector("#render-mode-badge").textContent = sectionEnabled
+    ? `SECTION ${sectionAxis.toUpperCase()}`
+    : (event.target.checked ? "WIREFRAME" : (materialModeEnabled ? "PBR MATERIAL" : "CLAY MATERIAL"));
 });
 document.querySelector("#grid-toggle").addEventListener("change", (event) => { grid.visible = event.target.checked; });
 document.querySelector("#material-toggle").addEventListener("change", (event) => {
@@ -847,10 +910,10 @@ document.querySelector("#material-toggle").addEventListener("change", (event) =>
     darkMaterial.color.setHex(0x303844);
     accentMaterial.color.setHex(0x8cad60);
     [material, darkMaterial, accentMaterial].forEach((surface) => { surface.metalness = surface === accentMaterial ? 0.46 : 0.72; });
-    document.querySelector("#render-mode-badge").textContent = document.querySelector("#wireframe-toggle").checked ? "WIREFRAME" : "PBR MATERIAL";
+    document.querySelector("#render-mode-badge").textContent = document.querySelector("#wireframe-toggle").checked ? "WIREFRAME" : (sectionEnabled ? `SECTION ${sectionAxis.toUpperCase()}` : "PBR MATERIAL");
   } else {
     [material, darkMaterial, accentMaterial].forEach((surface) => { surface.color.setHex(0xd0d2d6); surface.metalness = 0; });
-    document.querySelector("#render-mode-badge").textContent = "CLAY MATERIAL";
+    document.querySelector("#render-mode-badge").textContent = sectionEnabled ? `SECTION ${sectionAxis.toUpperCase()}` : "CLAY MATERIAL";
   }
   activeModel.traverse((object) => {
     if (!object.isMesh) return;
