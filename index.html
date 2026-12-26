@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#111318" />
+    <meta
+      name="description"
+      content="Engivision is a clean, interactive 3D engineering and product viewer."
+    />
+    <title>Engivision 3D — Engineering Viewer</title>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+    <link rel="stylesheet" href="./style.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three@0.172.0/build/three.module.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.172.0/examples/jsm/"
+        }
+      }
+    </script>
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <a class="brand" href="#" aria-label="Engivision home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" fill="none">
+              <path d="M16 3 28 10v12L16 29 4 22V10L16 3Z" stroke="currentColor" stroke-width="1.7" />
+              <path d="m16 3 0 13m0 13V16m12-6-12 6L4 10m24 12-12-6L4 22" stroke="currentColor" stroke-width="1.3" />
+            </svg>
+          </span>
+          <span class="brand-name">engi<span>vision</span></span>
+          <span class="brand-version">3D</span>
+        </a>
+        <div class="topbar-center"><span class="status-dot"></span> VIEWER READY</div>
+        <div class="topbar-actions">
+          <span class="shortcut-hint">DRAG TO ORBIT <kbd>SHIFT</kbd> + DRAG TO PAN</span>
+          <button class="icon-button" id="fullscreen-button" type="button" aria-label="Enter fullscreen" title="Fullscreen">
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M7 3H3v4m10-4h4v4M3 13v4h4m10-4v4h-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+          </button>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <section class="viewport" id="viewport" aria-label="Interactive 3D viewport">
+          <div class="viewport-heading">
+            <div>
+              <p class="eyebrow">PROJECT / SAMPLE ASSEMBLY</p>
+              <h1 id="model-title">Precision housing</h1>
+            </div>
+            <div class="viewport-badges">
+              <span class="badge"><span class="badge-dot"></span> REALTIME</span>
+              <span class="badge" id="render-mode-badge">PBR MATERIAL</span>
+            </div>
+          </div>
+
+          <div id="canvas-host" class="canvas-host">
+            <div class="loading-state" id="loading-state">
+              <span class="loader"></span>
+              <span>Preparing viewport</span>
+            </div>
+            <div class="webgl-error" id="webgl-error" role="alert" hidden>
+              <strong>3D preview unavailable</strong>
+              <span>Your browser may not support WebGL. Try enabling hardware acceleration.</span>
+            </div>
+          </div>
+
+          <div class="viewport-tools">
+            <div class="view-presets" role="group" aria-label="Camera view presets">
+              <span class="tool-label">VIEW</span>
+              <button class="preset-button active" type="button" data-view="iso" aria-pressed="true">ISO</button>
+              <button class="preset-button" type="button" data-view="front" aria-pressed="false">FRONT</button>
+              <button class="preset-button" type="button" data-view="top" aria-pressed="false">TOP</button>
+              <button class="preset-button" type="button" data-view="side" aria-pressed="false">SIDE</button>
+            </div>
+            <button class="reset-button" id="reset-camera" type="button" title="Reset camera">
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M3.3 8a7 7 0 1 1-.2 3.8M3 3.8V8h4.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+              RESET VIEW
+            </button>
+          </div>
+          <div class="viewport-footer">
+            <span><span class="axis-x">X</span> <span class="axis-y">Y</span> <span class="axis-z">Z</span> WORLD AXIS</span>
+            <span id="viewport-size">WEBGL · ORBIT CONTROLS</span>
+          </div>
+        </section>
+
+        <aside class="inspector" aria-label="Scene controls">
+          <div class="inspector-header">
+            <div><p class="eyebrow">WORKSPACE</p><h2>Scene inspector</h2></div>
+            <button class="more-button" type="button" aria-label="More options" title="More options">···</button>
+          </div>
+
+          <section class="panel-section">
+            <div class="section-title"><h3>SCENE</h3><span class="section-index">01</span></div>
+            <label class="field-label" for="model-select">Active model</label>
+            <div class="select-wrap">
+              <select id="model-select" aria-label="Active model">
+                <option value="housing">Precision housing</option>
+                <option value="turbine">Axial turbine</option>
+                <option value="gear">Drive gear</option>
+              </select>
+              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            </div>
+            <div class="object-row">
+              <span class="object-icon"><svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m10 2 7 4v8l-7 4-7-4V6l7-4Z" stroke="currentColor" stroke-width="1.3" /><path d="m3 6 7 4 7-4m-7 4v8" stroke="currentColor" stroke-width="1.2" /></svg></span>
+              <span class="object-name" id="object-name">Housing assembly</span>
+              <span class="object-count">1 OBJECT</span>
+            </div>
+          </section>
+
+          <section class="panel-section">
+            <div class="section-title"><h3>DISPLAY</h3><span class="section-index">02</span></div>
+            <div class="setting-row">
+              <div><span class="setting-name">Wireframe</span><span class="setting-description">Show mesh edges</span></div>
+              <label class="switch" aria-label="Toggle wireframe"><input id="wireframe-toggle" type="checkbox" /><span class="switch-track"></span></label>
+            </div>
+            <div class="setting-row">
+              <div><span class="setting-name">Ground grid</span><span class="setting-description">Reference plane</span></div>
+              <label class="switch" aria-label="Toggle ground grid"><input id="grid-toggle" type="checkbox" checked /><span class="switch-track"></span></label>
+            </div>
+            <div class="setting-row">
+              <div><span class="setting-name">Material</span><span class="setting-description">Studio brushed alloy</span></div>
+              <label class="switch" aria-label="Toggle material display"><input id="material-toggle" type="checkbox" checked /><span class="switch-track"></span></label>
+            </div>
+          </section>
+
+          <section class="panel-section lighting-section">
+            <div class="section-title"><h3>LIGHTING</h3><span class="section-index">03</span></div>
+            <div class="setting-row compact">
+              <div><span class="setting-name">Studio environment</span></div>
+              <span class="environment-chip"><span></span> SOFTBOX</span>
+            </div>
+            <label class="range-label" for="intensity-range"><span>Light intensity</span><output id="intensity-value" for="intensity-range">1.2</output></label>
+            <input id="intensity-range" class="range-input" type="range" min="0.4" max="2.4" value="1.2" step="0.1" />
+            <label class="range-label" for="rotation-range"><span>Environment rotation</span><output id="rotation-value" for="rotation-range">35°</output></label>
+            <input id="rotation-range" class="range-input" type="range" min="0" max="180" value="35" step="1" />
+            <div class="background-row"><span>Viewport background</span><div class="swatches" role="group" aria-label="Viewport background"><button type="button" class="swatch selected" data-color="#171a20" aria-label="Graphite background"></button><button type="button" class="swatch" data-color="#202b35" aria-label="Slate background"></button><button type="button" class="swatch" data-color="#252423" aria-label="Warm background"></button></div></div>
+          </section>
+
+          <div class="inspector-footer">
+            <span class="render-indicator"><span></span> WEBGL RENDERER</span>
+            <span>ENGIVISION <span class="footer-version">· 1.0</span></span>
+          </div>
+        </aside>
+      </main>
+      <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    </div>
+  </body>
+</html>
