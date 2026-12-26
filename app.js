@@ -247,7 +247,7 @@ function updateHudSelection() {
     document.querySelector("#measurement-title").textContent = "Point-to-point";
     return;
   }
-  const partName = selectedMesh.name.trim() || `Mesh ${modelMeshes.indexOf(selectedMesh) + 1}`;
+  const partName = describePartName(selectedMesh);
   part.classList.add("active");
   if (name.textContent !== partName) {
     name.textContent = partName;
@@ -303,7 +303,7 @@ function updatePartList() {
     icon.textContent = "◇";
     const name = document.createElement("span");
     name.className = "part-item-name";
-    name.textContent = object.name.trim() || `Mesh ${String(index + 1).padStart(2, "0")}`;
+    name.textContent = describePartName(object);
     const vertices = object.geometry?.getAttribute("position")?.count ?? 0;
     const count = document.createElement("span");
     count.className = "part-item-count";
@@ -412,14 +412,28 @@ function updateSelectionList() {
   });
 }
 
+// Name shown in the Part Inspector when a mesh is clicked. Meshes inside a
+// named sub-group (e.g. a wheel's tire and rim) report the sub-group name so
+// clicking a wheel reads "Front_Left_Wheel" rather than "Tire_Front_Left".
+function describePartName(object) {
+  const own = (object.name || "").trim();
+  const parent = object.parent;
+  if (parent && parent !== activeModel && parent.name && /_Wheel$/.test(parent.name)) {
+    return parent.name;
+  }
+  return own || `Mesh ${modelMeshes.indexOf(object) + 1}`;
+}
+
+
+
 function selectMesh(object) {
   if (!object || object === selectedMesh) return;
   clearSelection();
   selectedMesh = object;
   selectedOriginalMaterials = object.material;
   const sourceMaterials = Array.isArray(object.material) ? object.material : [object.material];
-  const partName = object.name.trim() || `Mesh ${modelMeshes.indexOf(object) + 1}`;
-  object.name = partName;
+  const partName = describePartName(object);
+  object.name = object.name.trim() || partName;
   selectedHighlightMaterials = sourceMaterials.map((source) => {
     const highlight = source.clone();
     if (highlight.emissive) {
@@ -571,6 +585,7 @@ function replaceActiveModel(nextModel, isCustom) {
   scene.add(activeModel);
   document.querySelector("#explode-range").value = "0";
   document.querySelector("#explode-value").value = "0%";
+  if (typeof resetVehicleControls === "function") resetVehicleControls();
   refreshModelData();
   applySection();
   const center = modelBounds.getCenter(new THREE.Vector3());
@@ -804,6 +819,7 @@ function buildAutomotiveAssembly() {
   const engine = aiMaterial("EngineMetal", { color: 0x555b63, metalness: 0.78, roughness: 0.34 });
   const headlight = aiMaterial("HeadlightLens", { color: 0xfff3d6, emissive: 0xffe6a8, emissiveIntensity: 1.4, metalness: 0.1, roughness: 0.15 });
   const tailLight = aiMaterial("TailLightLens", { color: 0xd6363a, emissive: 0xc8232a, emissiveIntensity: 1.3, metalness: 0.1, roughness: 0.15 });
+  const indicatorAmber = aiMaterial("IndicatorAmber", { color: 0xffc04a, emissive: 0xffa41f, emissiveIntensity: 1.1, metalness: 0.1, roughness: 0.2 });
   const chrome = aiMaterial("ChromeTrim", { color: 0xc9ced4, metalness: 0.95, roughness: 0.12 });
 
   const wheelRadius = 0.36;
@@ -858,31 +874,36 @@ function buildAutomotiveAssembly() {
   aiPart(group, "Tail_Light_L", new THREE.BoxGeometry(0.5, 0.09, 0.06), tailLight, [-0.6, 0.66, -2.04], [0, 0, 0], { castShadow: false });
   aiPart(group, "Tail_Light_R", new THREE.BoxGeometry(0.5, 0.09, 0.06), tailLight, [0.6, 0.66, -2.04], [0, 0, 0], { castShadow: false });
   aiPart(group, "Tail_Light_Bar", new THREE.BoxGeometry(0.5, 0.04, 0.05), tailLight, [0, 0.66, -2.04], [0, 0, 0], { castShadow: false });
+  // Amber turn-signal / indicator lenses at the four corners
+  aiPart(group, "Turn_Signal_FL", new THREE.BoxGeometry(0.13, 0.07, 0.06), indicatorAmber, [-0.9, 0.6, 2.0], [0, 0, 0], { castShadow: false });
+  aiPart(group, "Turn_Signal_FR", new THREE.BoxGeometry(0.13, 0.07, 0.06), indicatorAmber, [0.9, 0.6, 2.0], [0, 0, 0], { castShadow: false });
+  aiPart(group, "Turn_Signal_RL", new THREE.BoxGeometry(0.13, 0.07, 0.06), indicatorAmber, [-0.9, 0.66, -2.02], [0, 0, 0], { castShadow: false });
+  aiPart(group, "Turn_Signal_RR", new THREE.BoxGeometry(0.13, 0.07, 0.06), indicatorAmber, [0.9, 0.66, -2.02], [0, 0, 0], { castShadow: false });
 
   // 4 wheel-and-rim sub-groups
   const wheelPositions = [
-    { key: "FL", x: -wheelX, z: wheelZ },
-    { key: "FR", x: wheelX, z: wheelZ },
-    { key: "RL", x: -wheelX, z: -wheelZ },
-    { key: "RR", x: wheelX, z: -wheelZ },
+    { key: "FL", name: "Front_Left", x: -wheelX, z: wheelZ },
+    { key: "FR", name: "Front_Right", x: wheelX, z: wheelZ },
+    { key: "RL", name: "Rear_Left", x: -wheelX, z: -wheelZ },
+    { key: "RR", name: "Rear_Right", x: wheelX, z: -wheelZ },
   ];
-  wheelPositions.forEach(({ key, x, z }) => {
+  wheelPositions.forEach(({ key, name, x, z }) => {
     const wheel = new THREE.Group();
-    wheel.name = `Wheel_${key}`;
+    wheel.name = `${name}_Wheel`;
     wheel.position.set(x, axleY, z);
     wheel.userData.aiConceptPart = true;
     group.add(wheel);
-    aiPart(wheel, `Tire_${key}`, new THREE.CylinderGeometry(wheelRadius, wheelRadius, wheelWidth, 28), tire, [0, 0, 0], [0, 0, Math.PI / 2]);
-    aiPart(wheel, `Rim_${key}`, new THREE.CylinderGeometry(wheelRadius * 0.66, wheelRadius * 0.66, wheelWidth + 0.012, 24), rim, [0, 0, 0], [0, 0, Math.PI / 2]);
-    aiPart(wheel, `Rim_Hub_${key}`, new THREE.CylinderGeometry(wheelRadius * 0.22, wheelRadius * 0.22, wheelWidth + 0.05, 18), bodyDark, [0, 0, 0], [0, 0, Math.PI / 2]);
-    aiPart(wheel, `Brake_Disc_${key}`, new THREE.CylinderGeometry(wheelRadius * 0.52, wheelRadius * 0.52, wheelWidth * 0.5, 22), brake, [0, 0, 0], [0, 0, Math.PI / 2]);
+    aiPart(wheel, `Tire_${name}`, new THREE.CylinderGeometry(wheelRadius, wheelRadius, wheelWidth, 28), tire, [0, 0, 0], [0, 0, Math.PI / 2]);
+    aiPart(wheel, `Rim_${name}`, new THREE.CylinderGeometry(wheelRadius * 0.66, wheelRadius * 0.66, wheelWidth + 0.012, 24), rim, [0, 0, 0], [0, 0, Math.PI / 2]);
+    aiPart(wheel, `Rim_Hub_${name}`, new THREE.CylinderGeometry(wheelRadius * 0.22, wheelRadius * 0.22, wheelWidth + 0.05, 18), bodyDark, [0, 0, 0], [0, 0, Math.PI / 2]);
+    aiPart(wheel, `Brake_Disc_${name}`, new THREE.CylinderGeometry(wheelRadius * 0.52, wheelRadius * 0.52, wheelWidth * 0.5, 22), brake, [0, 0, 0], [0, 0, Math.PI / 2]);
     for (let spoke = 0; spoke < 5; spoke += 1) {
       const angle = (spoke / 5) * Math.PI * 2;
-      const arm = aiPart(wheel, `Rim_Spoke_${key}_${spoke + 1}`, new THREE.BoxGeometry(wheelWidth + 0.03, wheelRadius * 0.14, wheelRadius * 0.56), rim);
+      const arm = aiPart(wheel, `Rim_Spoke_${name}_${spoke + 1}`, new THREE.BoxGeometry(wheelWidth + 0.03, wheelRadius * 0.14, wheelRadius * 0.56), rim);
       arm.position.set(0, Math.sin(angle) * wheelRadius * 0.3, Math.cos(angle) * wheelRadius * 0.3);
       arm.rotation.x = angle;
     }
-    aiPart(wheel, `Caliper_${key}`, new THREE.BoxGeometry(0.1, 0.2, 0.12), caliper, [0, 0.14, -0.2]);
+    aiPart(wheel, `Caliper_${name}`, new THREE.BoxGeometry(0.1, 0.2, 0.12), caliper, [0, 0.14, -0.2]);
   });
 
   return group;
@@ -900,6 +921,7 @@ function buildGenerated3DModel(mode, promptText) {
   grid.position.y = -0.015;
   floor.position.y = -0.025;
   replaceActiveModel(nextModel, false);
+  if (isAutomotive) setupVehicleParts();
   modelName = isAutomotive ? "ai-automotive" : "ai-architecture";
   let customOption = modelSelect.querySelector('option[value="custom"]');
   if (customOption) customOption.remove();
@@ -1158,6 +1180,7 @@ function render() {
   const delta = Math.min(clock.getDelta(), 0.05);
   if (walkthroughActive) updateWalkthrough(delta);
   else controls.update(delta);
+  if (vehicleControlsActive) updateVehicleControls(delta);
   renderer.render(scene, camera);
   if (!hasRendered) {
     hasRendered = true;
@@ -1445,9 +1468,12 @@ function setWorkspaceMode(mode) {
   aiPanel.hidden = !isLab;
   const walkPanel = document.querySelector("#walk-panel");
   if (walkPanel) walkPanel.hidden = activeMode !== "architecture";
+  const vehiclePanel = document.querySelector("#vehicle-panel");
+  if (vehiclePanel) vehiclePanel.hidden = activeMode !== "automotive";
   // walkthroughReady is set once the walkthrough module block has initialised
   // (it runs after this function on first load).
   if (activeMode !== "architecture" && walkthroughReady) exitWalkthroughBare();
+  if (activeMode !== "automotive" && vehicleControlsReady) resetVehicleControls();
   // A sketch belongs to the lab it was uploaded in; prompt-only tabs ignore any leftover sketch from another lab.
   const consumeSketch = isLab && document.querySelector(".ai-tab.active")?.dataset.aiInput === "sketch";
   if (isLab) {
@@ -1997,6 +2023,23 @@ window.__engivision = {
   }),
   isWalking: () => walkthroughActive,
   isCrouching: () => walkCrouch,
+  getVehicleState: () => ({
+    active: vehicleControlsActive,
+    hoodOpen: vehicleHoodOpen,
+    engineExtracted: vehicleEngineExtracted,
+    lightsOn: vehicleLightsOn,
+    hoodProgress: Number(vehicleHoodProgress.toFixed(3)),
+    engineProgress: Number(vehicleEngineProgress.toFixed(3)),
+    lightsProgress: Number(vehicleLightsProgress.toFixed(3)),
+    hoodAngle: vehicleParts?.hoodHinge ? Number(vehicleParts.hoodHinge.rotation.x.toFixed(3)) : null,
+    hoodHingeAngleQuat: vehicleParts?.hoodHinge ? Number((2 * Math.acos(Math.min(1, Math.abs(vehicleParts.hoodHinge.quaternion.w)))).toFixed(3)) : null,
+    engineY: vehicleParts?.engine[0] ? Number(vehicleParts.engine[0].position.y.toFixed(3)) : null,
+    engineZ: vehicleParts?.engine[0] ? Number(vehicleParts.engine[0].position.z.toFixed(3)) : null,
+    headlightEmissive: vehicleParts?.headlights[0]?.material?.emissiveIntensity ?? null,
+    tailEmissive: vehicleParts?.tailLights[0]?.material?.emissiveIntensity ?? null,
+    indicatorEmissive: vehicleParts?.indicators[0]?.material?.emissiveIntensity ?? null,
+    indicatorCount: vehicleParts?.indicators.length ?? 0,
+  }),
 };
 
 // Initial state: CAD Inspector is the default mode.
@@ -2076,6 +2119,9 @@ var walkthroughReady = false;
 // Declared with var so render() (called during module init, before this block
 // runs) can safely read it without hitting the temporal dead zone.
 var walkthroughActive = false;
+// Same reason: render() reads this on every frame before the vehicle block runs.
+var vehicleControlsReady = false;
+var vehicleControlsActive = false;
 
 const WALK_EYE_HEIGHT = 1.7;
 const WALK_CROUCH_HEIGHT = 0.75;
@@ -2428,3 +2474,257 @@ document.querySelector("#reset-camera").addEventListener("click", () => { if (wa
 
 setWalkUi();
 walkthroughReady = true;
+
+/* =====================================================================
+ * Automotive Lab mechanical controls
+ * Three toggle buttons in the Automotive Lab sidebar drive the named parts
+ * of the active AI vehicle: the Hood hinges open/closed around its rear
+ * edge, the Engine_Block lifts up and forward out of the engine bay, and
+ * the headlights / tail lights switch on while amber indicators blink.
+ * All motion runs inside the main render loop and eases smoothly.
+ * ===================================================================== */
+
+const VEHICLE_PARTS = {
+  hood: "Hood",
+  hoodExtra: ["Hood_Vent", "Hood_Latch"],
+  engine: ["Engine_Block", "Engine_Head", "Engine_Pulley", "Intake_Manifold"],
+  headlights: ["Headlight_L", "Headlight_R"],
+  tailLights: ["Tail_Light_L", "Tail_Light_R", "Tail_Light_Bar"],
+  indicators: ["Turn_Signal_FL", "Turn_Signal_FR", "Turn_Signal_RL", "Turn_Signal_RR"],
+};
+
+const VEHICLE_ANIM = {
+  hoodOpenRadians: -0.95,     // rotate about the rear hinge edge so the front lifts up
+  engineUp: 0.62,
+  engineForward: 0.55,
+  lightsOnEmissive: 3.2,
+  indicatorBlinkHz: 1.6,
+};
+
+let vehicleParts = null;
+let vehicleHoodOpen = false;
+let vehicleEngineExtracted = false;
+let vehicleLightsOn = false;
+let vehicleHoodProgress = 0;
+let vehicleEngineProgress = 0;
+let vehicleLightsProgress = 0;
+let vehicleClock = 0;
+
+const hoodToggle = document.querySelector("#hood-toggle");
+const engineToggle = document.querySelector("#engine-toggle");
+const lightsToggle = document.querySelector("#lights-toggle");
+const vehicleHint = document.querySelector("#vehicle-hint");
+
+function smooth01(value) {
+  const t = Math.max(0, Math.min(1, value));
+  return t * t * (3 - 2 * t);
+}
+
+
+
+function findVehicleParts() {
+  const parts = { hood: null, hoodHinge: null, engine: [], headlights: [], tailLights: [], indicators: [] };
+  const byName = (name) => activeModel.getObjectByName(name);
+  VEHICLE_PARTS.engine.forEach((name) => { const node = byName(name); if (node) parts.engine.push(node); });
+  VEHICLE_PARTS.headlights.forEach((name) => { const node = byName(name); if (node) parts.headlights.push(node); });
+  VEHICLE_PARTS.tailLights.forEach((name) => { const node = byName(name); if (node) parts.tailLights.push(node); });
+  VEHICLE_PARTS.indicators.forEach((name) => { const node = byName(name); if (node) parts.indicators.push(node); });
+
+  const hood = byName(VEHICLE_PARTS.hood);
+  if (hood) {
+    parts.hood = hood;
+    const extras = VEHICLE_PARTS.hoodExtra.map((name) => byName(name)).filter(Boolean);
+    activeModel.updateMatrixWorld(true);
+    // The hinge sits on the hood's rear (min z) edge, centred left-right.
+    hood.geometry.computeBoundingBox();
+    const box = hood.geometry.boundingBox;
+    const anchor = new THREE.Vector3((box.min.x + box.max.x) / 2, 0, box.min.z);
+    hood.localToWorld(anchor);
+    const hinge = new THREE.Group();
+    hinge.name = "Hood_Hinge";
+    hinge.position.copy(activeModel.worldToLocal(anchor));
+    activeModel.add(hinge);
+    hinge.updateMatrixWorld(true);
+    // Reparent the hood (and its vent + latch) under the hinge, keeping pose.
+    hinge.attach(hood);
+    extras.forEach((extra) => hinge.attach(extra));
+    parts.hoodHinge = hinge;
+  }
+  return parts;
+}
+
+function setupVehicleParts() {
+  vehicleParts = findVehicleParts();
+  vehicleParts.rest = new Map();
+  const store = (object) => {
+    if (!object || vehicleParts.rest.has(object)) return;
+    vehicleParts.rest.set(object, {
+      position: object.position.clone(),
+      quaternion: object.quaternion.clone(),
+      scale: object.scale.clone(),
+    });
+  };
+  vehicleParts.engine.forEach(store);
+  if (vehicleParts.hoodHinge) store(vehicleParts.hoodHinge);
+  // Remember each light/indicator mesh's original emissive intensity.
+  const remember = (object) => {
+    if (!object || !object.material) return;
+    const surfaces = Array.isArray(object.material) ? object.material : [object.material];
+    surfaces.forEach((surface) => {
+      if (surface?.emissive && object.userData.vehicleEmissiveBase === undefined) {
+        object.userData.vehicleEmissiveBase = surface.emissiveIntensity ?? 1;
+        surface.userData.vehicleEmissiveBase = object.userData.vehicleEmissiveBase;
+      }
+    });
+  };
+  [...vehicleParts.headlights, ...vehicleParts.tailLights, ...vehicleParts.indicators].forEach(remember);
+  vehicleControlsActive = Boolean(vehicleParts.hood || vehicleParts.engine.length || vehicleParts.headlights.length || vehicleParts.tailLights.length || vehicleParts.indicators.length);
+  vehicleHoodOpen = false;
+  vehicleEngineExtracted = false;
+  vehicleLightsOn = false;
+  vehicleHoodProgress = 0;
+  vehicleEngineProgress = 0;
+  vehicleLightsProgress = 0;
+  vehicleClock = 0;
+  applyVehicleTransforms();
+  setVehicleLightsIntensity();
+  setVehicleButtonState();
+}
+
+function resetVehicleControls() {
+  if (!vehicleControlsReady) return;
+  vehicleHoodOpen = false;
+  vehicleEngineExtracted = false;
+  vehicleLightsOn = false;
+  vehicleHoodProgress = 0;
+  vehicleEngineProgress = 0;
+  vehicleLightsProgress = 0;
+  if (vehicleParts) {
+    applyVehicleTransforms();
+    setVehicleLightsIntensity();
+  }
+  setVehicleButtonState();
+}
+
+function applyVehicleTransforms() {
+  if (!vehicleParts) return;
+  const hoodT = smooth01(vehicleHoodProgress);
+  if (vehicleParts.hoodHinge) {
+    const rest = vehicleParts.rest.get(vehicleParts.hoodHinge);
+    const openQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), VEHICLE_ANIM.hoodOpenRadians);
+    // Rotating about +X with a negative angle lifts the front (+Z) of the hood upward.
+    vehicleParts.hoodHinge.quaternion.copy(rest ? rest.quaternion : new THREE.Quaternion()).multiply(openQuat.clone().slerp(new THREE.Quaternion(), 1 - hoodT));
+    vehicleParts.hoodHinge.updateMatrixWorld(true);
+  }
+  const engineT = smooth01(vehicleEngineProgress);
+  vehicleParts.engine.forEach((node) => {
+    const rest = vehicleParts.rest.get(node);
+    if (!rest) return;
+    // Slide up and forward (+Z) out of the engine bay.
+    node.position.copy(rest.position).add(new THREE.Vector3(0, VEHICLE_ANIM.engineUp, VEHICLE_ANIM.engineForward).multiplyScalar(engineT));
+    node.quaternion.copy(rest.quaternion);
+    node.scale.copy(rest.scale);
+  });
+}
+
+function setLightEmissive(node, intensity) {
+  if (!node || !node.material) return;
+  const surfaces = Array.isArray(node.material) ? node.material : [node.material];
+  surfaces.forEach((surface) => {
+    if (surface?.emissive) surface.emissiveIntensity = intensity;
+  });
+}
+
+function setVehicleLightsIntensity() {
+  if (!vehicleParts) return;
+  const lit = smooth01(vehicleLightsProgress);
+  const glow = VEHICLE_ANIM.lightsOnEmissive;
+  const apply = (node) => {
+    const base = node.userData.vehicleEmissiveBase ?? 1;
+    setLightEmissive(node, base + (glow - base) * lit);
+  };
+  vehicleParts.headlights.forEach(apply);
+  vehicleParts.tailLights.forEach(apply);
+  // Amber indicators pulse smoothly while the lights are on.
+  const blink = vehicleLightsOn
+    ? 0.3 + 0.7 * (0.5 + 0.5 * Math.sin(vehicleClock * Math.PI * 2 * VEHICLE_ANIM.indicatorBlinkHz))
+    : 0;
+  vehicleParts.indicators.forEach((node) => {
+    const base = node.userData.vehicleEmissiveBase ?? 1;
+    const target = VEHICLE_ANIM.lightsOnEmissive * 1.15;
+    setLightEmissive(node, base + (target - base) * lit * blink);
+  });
+}
+
+function setVehicleButtonState() {
+  if (!hoodToggle) return;
+  hoodToggle.classList.toggle("active", vehicleHoodOpen);
+  hoodToggle.setAttribute("aria-pressed", String(vehicleHoodOpen));
+  engineToggle.classList.toggle("active", vehicleEngineExtracted);
+  engineToggle.setAttribute("aria-pressed", String(vehicleEngineExtracted));
+  lightsToggle.classList.toggle("active", vehicleLightsOn);
+  lightsToggle.setAttribute("aria-pressed", String(vehicleLightsOn));
+  if (!vehicleHint) return;
+  if (!vehicleParts || !vehicleControlsActive) {
+    vehicleHint.textContent = "Generate a vehicle concept in Automotive Lab, then open the hood, lift out the engine block, or switch the lights and indicators on.";
+    return;
+  }
+  const notes = [];
+  if (vehicleHoodOpen) notes.push("Hood open");
+  if (vehicleEngineExtracted) notes.push("Engine block extracted — orbit to inspect it from any side");
+  if (vehicleLightsOn) notes.push("Headlights & tail lights on, amber indicators blinking");
+  vehicleHint.textContent = notes.length ? `${notes.join(" · ")}. Click any part to inspect it.` : "Click any part of the car to highlight it; use the buttons above to move the hood and engine block.";
+}
+
+function updateVehicleControls(delta) {
+  if (!vehicleParts) return;
+  vehicleClock += delta;
+  const hoodTarget = vehicleHoodOpen ? 1 : 0;
+  const engineTarget = vehicleEngineExtracted ? 1 : 0;
+  const lightsTarget = vehicleLightsOn ? 1 : 0;
+  const blend = 1 - Math.exp(-10 * delta);
+  vehicleHoodProgress += (hoodTarget - vehicleHoodProgress) * blend;
+  vehicleEngineProgress += (engineTarget - vehicleEngineProgress) * blend;
+  vehicleLightsProgress += (lightsTarget - vehicleLightsProgress) * blend;
+  if (Math.abs(hoodTarget - vehicleHoodProgress) < 0.001) vehicleHoodProgress = hoodTarget;
+  if (Math.abs(engineTarget - vehicleEngineProgress) < 0.001) vehicleEngineProgress = engineTarget;
+  if (Math.abs(lightsTarget - vehicleLightsProgress) < 0.001) vehicleLightsProgress = lightsTarget;
+  applyVehicleTransforms();
+  setVehicleLightsIntensity();
+}
+
+function requireVehicle() {
+  if (vehicleParts && vehicleControlsActive) return true;
+  showToast("Generate an AI vehicle concept first (Automotive Lab → Generate AI Concept).");
+  return false;
+}
+
+function toggleVehicleHood() {
+  if (!requireVehicle()) return;
+  vehicleHoodOpen = !vehicleHoodOpen;
+  setVehicleButtonState();
+}
+
+function toggleVehicleEngine() {
+  if (!requireVehicle()) return;
+  vehicleEngineExtracted = !vehicleEngineExtracted;
+  // Open the hood as the engine lifts so it clears the hood line.
+  if (vehicleEngineExtracted && !vehicleHoodOpen && vehicleParts.hoodHinge) vehicleHoodOpen = true;
+  setVehicleButtonState();
+}
+
+function toggleVehicleLights() {
+  if (!requireVehicle()) return;
+  vehicleLightsOn = !vehicleLightsOn;
+  setVehicleButtonState();
+}
+
+if (hoodToggle) {
+  hoodToggle.addEventListener("click", toggleVehicleHood);
+  engineToggle.addEventListener("click", toggleVehicleEngine);
+  lightsToggle.addEventListener("click", toggleVehicleLights);
+}
+
+setVehicleButtonState();
+vehicleControlsActive = false;
+vehicleControlsReady = true;

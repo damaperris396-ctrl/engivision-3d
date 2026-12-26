@@ -337,3 +337,13 @@ h1, h2, h3, p { margin-top: 0; }
   .walk-banner { top: 64px; gap: 6px; padding: 6px 7px; font-size: 7px; }
   .walk-banner-keys { display: none; }
 }
+
+/* ---------- Automotive Lab mechanical controls ---------- */
+.vehicle-section[hidden] { display: none; }
+.vehicle-buttons { display: flex; flex-direction: column; gap: 7px; }
+.vehicle-button { font-size: 10.5px; }
+.vehicle-button.active { border-color: #65784e; background: #2a3424; color: var(--accent); box-shadow: inset 0 0 0 1px #4c5c3d; }
+.vehicle-button.active svg { color: var(--accent); }
+.vehicle-button:disabled { opacity: .45; cursor: not-allowed; }
+.vehicle-buttons + .walk-hint { color: #777c87; }
+.vehicle-button.active ~ .walk-hint { color: #93aa78; }
