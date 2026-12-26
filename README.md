@@ -20,6 +20,10 @@ Then open the local URL printed by the server. The Three.js modules are loaded f
 - Toggle wireframe, the ground grid, and the PBR material display.
 - Adjust studio light intensity, light direction, and viewport background.
 - Use Reset View to return to the isometric camera.
+- Load `.glb`, `.gltf`, `.obj`, and `.stl` files with the model picker or by dropping them on the viewport. For `.gltf` or `.obj` files that reference sidecar buffers, materials, or textures, select/drop those files together with the model.
+- Separate mesh parts with Exploded view, and enable an X/Y/Z clipping plane to inspect a cross-section.
+- Turn on Measure and click two visible model points to read their distance and axis deltas. Click a mesh or a part-list entry to highlight it.
+- Read live triangle, vertex, and bounding-box dimensions in the viewport HUD.
 
 ## Cloudflare Pages
 
@@ -27,4 +31,4 @@ Create a Pages project with this directory as its source. Use the root directory
 
 ## Browser requirements
 
-A modern browser with WebGL 2 support and internet access is required. If WebGL is unavailable, the viewer shows a fallback message instead of a blank canvas.
+A modern browser with WebGL 2 support and internet access is required. The Three.js loaders are loaded from the pinned jsDelivr release. Uploaded models are processed locally in the browser; external and missing sidecar asset references are not fetched. If WebGL is unavailable, the viewer shows a fallback message instead of a blank canvas.
