@@ -331,7 +331,12 @@ function refreshModelData() {
   modelBounds.copy(baseBounds);
   const modelCenter = baseBounds.getCenter(new THREE.Vector3());
   const rootInverse = activeModel.matrixWorld.clone().invert();
-  explosionEntries = modelMeshes.map((object, index) => {
+  // Explode at the outermost part level: top-level children when the model is a
+  // multi-part group (so a wheel sub-group moves as one), else each mesh.
+  const topLevelParts = activeModel.children.filter((child) => child !== measurementGroup);
+  const useTopLevel = topLevelParts.length > 1 && topLevelParts.every((child) => child.isMesh || child.userData.aiConceptPart);
+  const explodeUnits = useTopLevel ? topLevelParts : modelMeshes;
+  explosionEntries = explodeUnits.map((object, index) => {
     const objectBounds = new THREE.Box3().setFromObject(object);
     const center = objectBounds.getCenter(new THREE.Vector3());
     const direction = center.clone().sub(modelCenter);
@@ -529,6 +534,8 @@ function applyExplosion(value) {
 function disposeObjectTree(root, disposeMaterials) {
   const geometries = new Set();
   const materials = new Set();
+  // Generated AI concept assemblies own their materials even though they are not
+  // user uploads; dispose theirs so swapping models does not leak.
   const textures = new Set();
   root.traverse((object) => {
     if (object.geometry) geometries.add(object.geometry);
@@ -544,7 +551,14 @@ function disposeObjectTree(root, disposeMaterials) {
   });
   geometries.forEach((geometry) => geometry.dispose());
   textures.forEach((texture) => texture.dispose());
-  materials.forEach((entry) => entry.dispose());
+  materials.forEach((entry) => {
+    // Generated AI concept materials are owned by their assembly; shared CAD
+    // materials keep living across model swaps.
+    if (aiGeneratedMaterials.has(entry)) {
+      entry.dispose();
+      aiGeneratedMaterials.delete(entry);
+    }
+  });
 }
 
 function replaceActiveModel(nextModel, isCustom) {
@@ -571,6 +585,31 @@ const cameraPresets = {
   side: new THREE.Vector3(9.5, 1.25, 0),
 };
 
+function fitDistanceForGeneratedModel(bounds, target, direction) {
+  // Project the 8 bounding-box corners onto the view's right/up axes and fit both
+  // spans, so the whole generated assembly stays inside the frame from any preset.
+  const forward = direction.clone().negate();
+  const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0));
+  if (right.lengthSq() < 1e-6) right.set(1, 0, 0);
+  right.normalize();
+  const up = new THREE.Vector3().crossVectors(right, forward).normalize();
+  let halfW = 0;
+  let halfH = 0;
+  for (const cx of [bounds.min.x, bounds.max.x]) {
+    for (const cy of [bounds.min.y, bounds.max.y]) {
+      for (const cz of [bounds.min.z, bounds.max.z]) {
+        const corner = new THREE.Vector3(cx, cy, cz).sub(target);
+        halfW = Math.max(halfW, Math.abs(corner.dot(right)));
+        halfH = Math.max(halfH, Math.abs(corner.dot(up)));
+      }
+    }
+  }
+  const halfFov = THREE.MathUtils.degToRad(camera.fov / 2);
+  const fitH = halfH / Math.tan(halfFov);
+  const fitW = halfW / (Math.tan(halfFov) * Math.max(camera.aspect, 0.001));
+  return Math.max(fitH, fitW, 2.8) * 1.32;
+}
+
 function animateCamera(preset) {
   if (!controls) return;
   const target = controls.target.clone();
@@ -578,11 +617,16 @@ function animateCamera(preset) {
   if (!direction) return;
   const bounds = getModelBounds();
   const size = bounds.getSize(new THREE.Vector3());
-  const fitSize = preset === "iso" ? new THREE.Vector3(size.z, size.y, size.z) : size;
-  const verticalFit = fitSize.y / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
-  const horizontalFit = fitSize.x / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect);
-  const minDistance = Math.max(2.8, fitSize.z * 0.62);
-  const distance = Math.max(verticalFit, horizontalFit, fitSize.z, minDistance) * 1.28;
+  let distance;
+  if (activeModel.userData.aiConceptModel) {
+    distance = fitDistanceForGeneratedModel(bounds, target, direction);
+  } else {
+    const fitSize = preset === "iso" ? new THREE.Vector3(size.z, size.y, size.z) : size;
+    const verticalFit = fitSize.y / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+    const horizontalFit = fitSize.x / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect);
+    const minDistance = Math.max(2.8, fitSize.z * 0.62);
+    distance = Math.max(verticalFit, horizontalFit, fitSize.z, minDistance) * 1.28;
+  }
   const destination = target.addScaledVector(direction, distance);
   if (cameraAnimation) cancelAnimationFrame(cameraAnimation);
   const start = camera.position.clone();
@@ -629,6 +673,252 @@ function setModel(name) {
   applySection();
   controls?.target.copy(modelBounds.getCenter(new THREE.Vector3()));
   animateCamera("iso");
+}
+
+/* =====================================================================
+ * Procedural AI concept assemblies (Architecture Lab / Automotive Lab)
+ * Each concept is a multi-part THREE.Group built from named meshes, added
+ * through the same replaceActiveModel() path as the sample assemblies, so
+ * Exploded View, Wireframe, Cross-section, Measure, the HUD and the Part
+ * Inspector all operate on it automatically.
+ * ===================================================================== */
+const aiGeneratedMaterials = new Set();
+
+function aiMaterial(key, options) {
+  const surface = new THREE.MeshStandardMaterial(options);
+  surface.name = key;
+  aiGeneratedMaterials.add(surface);
+  return surface;
+}
+
+function aiPart(parent, name, geometry, surface, position = [0, 0, 0], rotation = [0, 0, 0], options = {}) {
+  const object = new THREE.Mesh(geometry, surface);
+  object.name = name;
+  object.position.set(...position);
+  object.rotation.set(...rotation);
+  object.userData.aiConceptPart = true;
+  object.castShadow = options.castShadow !== false;
+  object.receiveShadow = options.receiveShadow !== false;
+  parent.add(object);
+  return object;
+}
+
+function buildArchitectureAssembly() {
+  const group = new THREE.Group();
+  const concrete = aiMaterial("Concrete", { color: 0x9aa0a6, metalness: 0.04, roughness: 0.86 });
+  const foundation = aiMaterial("Foundation", { color: 0x6f7379, metalness: 0.04, roughness: 0.92 });
+  const slab = aiMaterial("SlabFinish", { color: 0xb8bcc0, metalness: 0.05, roughness: 0.8 });
+  const steel = aiMaterial("StructuralSteel", { color: 0x4a525c, metalness: 0.82, roughness: 0.32 });
+  const roof = aiMaterial("RoofMembrane", { color: 0x3a3f46, metalness: 0.2, roughness: 0.62 });
+  const soffit = aiMaterial("RoofSoffit", { color: 0xc2c6ca, metalness: 0.05, roughness: 0.75 });
+  const glass = aiMaterial("CurtainWallGlass", {
+    color: 0x9fd4f0, metalness: 0.1, roughness: 0.06, transparent: true, opacity: 0.34, side: THREE.DoubleSide, depthWrite: false,
+  });
+  const interior = aiMaterial("InteriorWall", { color: 0xd9d4c7, metalness: 0, roughness: 0.9 });
+  const counter = aiMaterial("CounterBlock", { color: 0x8a6f57, metalness: 0.05, roughness: 0.7 });
+  const counterTop = aiMaterial("CounterTop", { color: 0x2f3338, metalness: 0.15, roughness: 0.4 });
+  const timber = aiMaterial("TimberDeck", { color: 0xa67b4e, metalness: 0, roughness: 0.78 });
+
+  // Concrete foundation slab + plinth
+  aiPart(group, "Foundation_Slab", new THREE.BoxGeometry(4.2, 0.24, 3.2), foundation, [0, 0.12, 0]);
+  aiPart(group, "Plinth_Step", new THREE.BoxGeometry(3.8, 0.1, 2.8), concrete, [0, 0.29, 0]);
+  aiPart(group, "Timber_Deck", new THREE.BoxGeometry(4.0, 0.05, 0.7), timber, [0, 0.37, 1.72]);
+
+  // Structural steel columns (6) + corner posts
+  const columnHeight = 2.35;
+  const columnBase = 0.34;
+  const columnY = columnBase + columnHeight / 2;
+  [-1.85, -0.62, 0.62, 1.85].forEach((x, xi) => {
+    [-1.35, 1.35].forEach((z, zi) => {
+      aiPart(group, `Steel_Column_${xi + 1}_${zi === 0 ? "B" : "F"}`, new THREE.BoxGeometry(0.12, columnHeight, 0.12), steel, [x, columnY, z]);
+    });
+  });
+  // Glazing head/sill steel rails
+  aiPart(group, "Sill_Rail_Front", new THREE.BoxGeometry(3.86, 0.07, 0.09), steel, [0, columnBase + 0.04, 1.37]);
+  aiPart(group, "Sill_Rail_Back", new THREE.BoxGeometry(3.86, 0.07, 0.09), steel, [0, columnBase + 0.04, -1.37]);
+  aiPart(group, "Head_Rail_Front", new THREE.BoxGeometry(3.86, 0.07, 0.09), steel, [0, columnBase + columnHeight - 0.04, 1.37]);
+  aiPart(group, "Head_Rail_Back", new THREE.BoxGeometry(3.86, 0.07, 0.09), steel, [0, columnBase + columnHeight - 0.04, -1.37]);
+  aiPart(group, "Head_Rail_Left", new THREE.BoxGeometry(0.09, 0.07, 2.7), steel, [-1.87, columnBase + columnHeight - 0.04, 0]);
+  aiPart(group, "Head_Rail_Right", new THREE.BoxGeometry(0.09, 0.07, 2.7), steel, [1.87, columnBase + columnHeight - 0.04, 0]);
+
+  // Glass curtain walls: front, back, left, right + atrium corner reveal
+  const glassHeight = columnHeight - 0.16;
+  const glassY = columnBase + 0.08 + glassHeight / 2;
+  aiPart(group, "CurtainWall_Front", new THREE.BoxGeometry(3.78, glassHeight, 0.03), glass, [0, glassY, 1.35], [0, 0, 0], { castShadow: false });
+  aiPart(group, "CurtainWall_Back", new THREE.BoxGeometry(3.78, glassHeight, 0.03), glass, [0, glassY, -1.35], [0, 0, 0], { castShadow: false });
+  aiPart(group, "CurtainWall_Left", new THREE.BoxGeometry(0.03, glassHeight, 2.66), glass, [-1.85, glassY, 0], [0, 0, 0], { castShadow: false });
+  aiPart(group, "CurtainWall_Right", new THREE.BoxGeometry(0.03, glassHeight, 2.66), glass, [1.85, glassY, 0], [0, 0, 0], { castShadow: false });
+  // Vertical mullions across the long facades
+  for (const x of [-1.24, -0.62, 0.0, 0.62, 1.24]) {
+    aiPart(group, `Mullion_Front_${Math.round(x * 100)}`, new THREE.BoxGeometry(0.045, glassHeight, 0.06), steel, [x, glassY, 1.36]);
+    aiPart(group, `Mullion_Back_${Math.round(x * 100)}`, new THREE.BoxGeometry(0.045, glassHeight, 0.06), steel, [x, glassY, -1.36]);
+  }
+  for (const z of [-0.68, 0.0, 0.68]) {
+    aiPart(group, `Mullion_Left_${Math.round(z * 100)}`, new THREE.BoxGeometry(0.06, glassHeight, 0.045), steel, [-1.86, glassY, z]);
+    aiPart(group, `Mullion_Right_${Math.round(z * 100)}`, new THREE.BoxGeometry(0.06, glassHeight, 0.045), steel, [1.86, glassY, z]);
+  }
+
+  // Interior room walls forming an open studio + stair core
+  const wallHeight = 1.75;
+  aiPart(group, "Interior_Wall_Long", new THREE.BoxGeometry(2.25, wallHeight, 0.09), interior, [-0.72, columnBase + wallHeight / 2, -0.2]);
+  aiPart(group, "Interior_Wall_Short", new THREE.BoxGeometry(0.09, wallHeight, 1.56), interior, [0.38, columnBase + wallHeight / 2, -0.62]);
+  aiPart(group, "Interior_Wall_Partition", new THREE.BoxGeometry(0.09, wallHeight, 1.2), interior, [-1.2, columnBase + wallHeight / 2, 0.42]);
+  aiPart(group, "Interior_Mezzanine_Slab", new THREE.BoxGeometry(2.3, 0.08, 1.5), slab, [-0.72, columnBase + wallHeight + 0.04, -0.62]);
+  aiPart(group, "Interior_Door_Reveal", new THREE.BoxGeometry(0.62, 1.5, 0.05), concrete, [0.84, columnBase + 0.75, -0.62]);
+
+  // Kitchen / reception counter block
+  aiPart(group, "Counter_Block", new THREE.BoxGeometry(1.5, 0.86, 0.62), counter, [0.98, columnBase + 0.43, 0.72]);
+  aiPart(group, "Counter_Top", new THREE.BoxGeometry(1.58, 0.06, 0.7), counterTop, [0.98, columnBase + 0.89, 0.72]);
+  aiPart(group, "Counter_Sink", new THREE.BoxGeometry(0.42, 0.04, 0.34), steel, [0.62, columnBase + 0.93, 0.72]);
+  aiPart(group, "Dining_Table", new THREE.BoxGeometry(1.2, 0.06, 0.68), timber, [-0.5, columnBase + 0.74, 0.55]);
+  aiPart(group, "Dining_Table_Leg", new THREE.BoxGeometry(0.9, 0.68, 0.08), steel, [-0.5, columnBase + 0.36, 0.55]);
+
+  // Flat roof with a deep cantilever overhang
+  const roofY = columnBase + columnHeight + 0.14;
+  aiPart(group, "Flat_Roof", new THREE.BoxGeometry(4.9, 0.22, 3.9), roof, [0.18, roofY, 0.12]);
+  aiPart(group, "Roof_Soffit", new THREE.BoxGeometry(4.86, 0.04, 3.86), soffit, [0.18, roofY - 0.13, 0.12]);
+  aiPart(group, "Roof_Fascia", new THREE.BoxGeometry(4.94, 0.12, 3.94), concrete, [0.18, roofY, 0.12]);
+  aiPart(group, "Roof_Skylight", new THREE.BoxGeometry(1.3, 0.03, 0.9), glass, [-0.72, roofY + 0.12, -0.62], [0, 0, 0], { castShadow: false });
+  aiPart(group, "Roof_Parapet", new THREE.BoxGeometry(4.9, 0.24, 0.08), steel, [0.18, roofY + 0.23, -1.83]);
+
+  // Canopy column + exterior planter
+  aiPart(group, "Canopy_Column", new THREE.BoxGeometry(0.1, columnHeight + 0.1, 0.1), steel, [2.35, columnBase + (columnHeight + 0.1) / 2, 1.55]);
+  aiPart(group, "Planter_Block", new THREE.BoxGeometry(0.95, 0.34, 0.42), concrete, [-1.45, columnBase + 0.17, 1.62]);
+  aiPart(group, "Planter_Foliage", new THREE.BoxGeometry(0.88, 0.22, 0.36), aiMaterial("Foliage", { color: 0x4f7a3d, metalness: 0, roughness: 0.9 }), [-1.45, columnBase + 0.45, 1.62]);
+
+  return group;
+}
+
+function buildAutomotiveAssembly() {
+  const group = new THREE.Group();
+  const bodyPaint = aiMaterial("BodyPaint", { color: 0x5d6f82, metalness: 0.72, roughness: 0.24 });
+  const bodyDark = aiMaterial("BodyAccent", { color: 0x1e2329, metalness: 0.55, roughness: 0.36 });
+  const carbon = aiMaterial("Carbon", { color: 0x17191c, metalness: 0.35, roughness: 0.42 });
+  const glass = aiMaterial("TintedGlass", {
+    color: 0x0e1a24, metalness: 0.3, roughness: 0.05, transparent: true, opacity: 0.62, side: THREE.DoubleSide, depthWrite: false,
+  });
+  const tire = aiMaterial("TireRubber", { color: 0x141518, metalness: 0.02, roughness: 0.95 });
+  const rim = aiMaterial("AlloyRim", { color: 0xb9c0c8, metalness: 0.88, roughness: 0.2 });
+  const brake = aiMaterial("BrakeDisc", { color: 0x6d7379, metalness: 0.7, roughness: 0.4 });
+  const caliper = aiMaterial("BrakeCaliper", { color: 0xb6f36a, metalness: 0.4, roughness: 0.35 });
+  const engine = aiMaterial("EngineMetal", { color: 0x555b63, metalness: 0.78, roughness: 0.34 });
+  const headlight = aiMaterial("HeadlightLens", { color: 0xfff3d6, emissive: 0xffe6a8, emissiveIntensity: 1.4, metalness: 0.1, roughness: 0.15 });
+  const tailLight = aiMaterial("TailLightLens", { color: 0xd6363a, emissive: 0xc8232a, emissiveIntensity: 1.3, metalness: 0.1, roughness: 0.15 });
+  const chrome = aiMaterial("ChromeTrim", { color: 0xc9ced4, metalness: 0.95, roughness: 0.12 });
+
+  const wheelRadius = 0.36;
+  const wheelWidth = 0.26;
+  const axleY = wheelRadius;
+  const wheelZ = 1.42;
+  const wheelX = 0.86;
+
+  // Aerodynamic chassis body
+  aiPart(group, "Chassis_Floor", new THREE.BoxGeometry(1.72, 0.2, 4.1), carbon, [0, 0.36, 0]);
+  aiPart(group, "Chassis_Body", new THREE.BoxGeometry(1.84, 0.44, 4.0), bodyPaint, [0, 0.62, 0]);
+  aiPart(group, "Chassis_Side_Pod", new THREE.BoxGeometry(1.94, 0.3, 2.1), bodyDark, [0, 0.5, -0.25]);
+  aiPart(group, "Front_Splitter", new THREE.BoxGeometry(1.9, 0.07, 0.34), carbon, [0, 0.25, 1.98]);
+  aiPart(group, "Front_Bumper", new THREE.BoxGeometry(1.86, 0.26, 0.22), bodyDark, [0, 0.42, 1.94]);
+  aiPart(group, "Rear_Diffuser", new THREE.BoxGeometry(1.78, 0.14, 0.42), carbon, [0, 0.32, -1.98]);
+  aiPart(group, "Rear_Valance", new THREE.BoxGeometry(1.84, 0.3, 0.2), bodyDark, [0, 0.5, -1.96]);
+  aiPart(group, "Front_Fender_L", new THREE.BoxGeometry(0.32, 0.36, 0.94), bodyPaint, [-0.94, 0.66, 1.38]);
+  aiPart(group, "Front_Fender_R", new THREE.BoxGeometry(0.32, 0.36, 0.94), bodyPaint, [0.94, 0.66, 1.38]);
+  aiPart(group, "Rear_Fender_L", new THREE.BoxGeometry(0.36, 0.42, 1.02), bodyPaint, [-0.96, 0.66, -1.36]);
+  aiPart(group, "Rear_Fender_R", new THREE.BoxGeometry(0.36, 0.42, 1.02), bodyPaint, [0.96, 0.66, -1.36]);
+  aiPart(group, "Front_Spoiler", new THREE.BoxGeometry(1.86, 0.05, 0.5), carbon, [0, 0.44, 1.72], [0.12, 0, 0]);
+  // Center aero fin + rear wing
+  aiPart(group, "Aero_Fin", new THREE.BoxGeometry(0.05, 0.2, 2.2), bodyPaint, [0, 0.82, 0.05]);
+  aiPart(group, "Rear_Wing", new THREE.BoxGeometry(1.72, 0.05, 0.44), carbon, [0, 1.06, -1.86], [-0.1, 0, 0]);
+  aiPart(group, "Wing_Strut_L", new THREE.BoxGeometry(0.05, 0.3, 0.1), bodyDark, [-0.62, 0.92, -1.86]);
+  aiPart(group, "Wing_Strut_R", new THREE.BoxGeometry(0.05, 0.3, 0.1), bodyDark, [0.62, 0.92, -1.86]);
+  aiPart(group, "Wing_Endplate_L", new THREE.BoxGeometry(0.03, 0.26, 0.48), bodyDark, [-0.87, 1.04, -1.86]);
+  aiPart(group, "Wing_Endplate_R", new THREE.BoxGeometry(0.03, 0.26, 0.48), bodyDark, [0.87, 1.04, -1.86]);
+
+  // Tinted cabin glass canopy + roof hoop
+  aiPart(group, "Glass_Canopy", new THREE.BoxGeometry(1.38, 0.44, 1.72), glass, [0, 1.04, -0.5], [0.02, 0, 0], { castShadow: false });
+  aiPart(group, "Roof_Hoop", new THREE.BoxGeometry(1.46, 0.05, 0.36), bodyPaint, [0, 1.27, -0.32]);
+  aiPart(group, "Canopy_Frame_Front", new THREE.BoxGeometry(1.4, 0.05, 0.05), bodyDark, [0, 0.84, 0.4]);
+  aiPart(group, "Canopy_Frame_Rear", new THREE.BoxGeometry(1.4, 0.05, 0.05), bodyDark, [0, 0.84, -1.4]);
+  aiPart(group, "Side_Mirror_L", new THREE.BoxGeometry(0.16, 0.07, 0.12), bodyDark, [-1.02, 0.88, 0.42]);
+  aiPart(group, "Side_Mirror_R", new THREE.BoxGeometry(0.16, 0.07, 0.12), bodyDark, [1.02, 0.88, 0.42]);
+
+  // Front hood mesh (the engine sits underneath it)
+  aiPart(group, "Hood", new THREE.BoxGeometry(1.5, 0.05, 1.18), bodyPaint, [0, 0.87, 1.32], [0.06, 0, 0]);
+  aiPart(group, "Hood_Vent", new THREE.BoxGeometry(0.62, 0.025, 0.3), carbon, [0, 0.905, 1.22], [0.06, 0, 0]);
+  aiPart(group, "Hood_Latch", new THREE.BoxGeometry(0.16, 0.03, 0.05), chrome, [0, 0.91, 1.84]);
+
+  // Engine block under the hood
+  aiPart(group, "Engine_Block", new THREE.BoxGeometry(0.92, 0.34, 0.78), engine, [0, 0.64, 1.28]);
+  aiPart(group, "Engine_Head", new THREE.BoxGeometry(0.82, 0.12, 0.66), bodyDark, [0, 0.85, 1.28]);
+  aiPart(group, "Engine_Pulley", new THREE.CylinderGeometry(0.09, 0.09, 0.08, 20), chrome, [0, 0.64, 1.68], [Math.PI / 2, 0, 0]);
+  aiPart(group, "Intake_Manifold", new THREE.CylinderGeometry(0.07, 0.07, 0.7, 18), chrome, [-0.36, 0.76, 1.28], [0, 0, Math.PI / 2]);
+
+  // Headlights (front) and tail lights (rear)
+  aiPart(group, "Headlight_L", new THREE.BoxGeometry(0.44, 0.1, 0.06), headlight, [-0.66, 0.6, 2.02], [0, 0, 0], { castShadow: false });
+  aiPart(group, "Headlight_R", new THREE.BoxGeometry(0.44, 0.1, 0.06), headlight, [0.66, 0.6, 2.02], [0, 0, 0], { castShadow: false });
+  aiPart(group, "Tail_Light_L", new THREE.BoxGeometry(0.5, 0.09, 0.06), tailLight, [-0.6, 0.66, -2.04], [0, 0, 0], { castShadow: false });
+  aiPart(group, "Tail_Light_R", new THREE.BoxGeometry(0.5, 0.09, 0.06), tailLight, [0.6, 0.66, -2.04], [0, 0, 0], { castShadow: false });
+  aiPart(group, "Tail_Light_Bar", new THREE.BoxGeometry(0.5, 0.04, 0.05), tailLight, [0, 0.66, -2.04], [0, 0, 0], { castShadow: false });
+
+  // 4 wheel-and-rim sub-groups
+  const wheelPositions = [
+    { key: "FL", x: -wheelX, z: wheelZ },
+    { key: "FR", x: wheelX, z: wheelZ },
+    { key: "RL", x: -wheelX, z: -wheelZ },
+    { key: "RR", x: wheelX, z: -wheelZ },
+  ];
+  wheelPositions.forEach(({ key, x, z }) => {
+    const wheel = new THREE.Group();
+    wheel.name = `Wheel_${key}`;
+    wheel.position.set(x, axleY, z);
+    wheel.userData.aiConceptPart = true;
+    group.add(wheel);
+    aiPart(wheel, `Tire_${key}`, new THREE.CylinderGeometry(wheelRadius, wheelRadius, wheelWidth, 28), tire, [0, 0, 0], [0, 0, Math.PI / 2]);
+    aiPart(wheel, `Rim_${key}`, new THREE.CylinderGeometry(wheelRadius * 0.66, wheelRadius * 0.66, wheelWidth + 0.012, 24), rim, [0, 0, 0], [0, 0, Math.PI / 2]);
+    aiPart(wheel, `Rim_Hub_${key}`, new THREE.CylinderGeometry(wheelRadius * 0.22, wheelRadius * 0.22, wheelWidth + 0.05, 18), bodyDark, [0, 0, 0], [0, 0, Math.PI / 2]);
+    aiPart(wheel, `Brake_Disc_${key}`, new THREE.CylinderGeometry(wheelRadius * 0.52, wheelRadius * 0.52, wheelWidth * 0.5, 22), brake, [0, 0, 0], [0, 0, Math.PI / 2]);
+    for (let spoke = 0; spoke < 5; spoke += 1) {
+      const angle = (spoke / 5) * Math.PI * 2;
+      const arm = aiPart(wheel, `Rim_Spoke_${key}_${spoke + 1}`, new THREE.BoxGeometry(wheelWidth + 0.03, wheelRadius * 0.14, wheelRadius * 0.56), rim);
+      arm.position.set(0, Math.sin(angle) * wheelRadius * 0.3, Math.cos(angle) * wheelRadius * 0.3);
+      arm.rotation.x = angle;
+    }
+    aiPart(wheel, `Caliper_${key}`, new THREE.BoxGeometry(0.1, 0.2, 0.12), caliper, [0, 0.14, -0.2]);
+  });
+
+  return group;
+}
+
+function buildGenerated3DModel(mode, promptText) {
+  const isAutomotive = mode === "automotive";
+  const title = isAutomotive ? "AI Concept Vehicle" : "AI Concept Building";
+  const objectLabel = isAutomotive ? "Generated vehicle assembly" : "Generated building assembly";
+  const nextModel = isAutomotive ? buildAutomotiveAssembly() : buildArchitectureAssembly();
+  nextModel.name = isAutomotive ? "AI_Automotive_Concept" : "AI_Architecture_Concept";
+  nextModel.userData.aiConceptModel = true;
+  nextModel.userData.prompt = String(promptText || "");
+
+  grid.position.y = -0.015;
+  floor.position.y = -0.025;
+  replaceActiveModel(nextModel, false);
+  modelName = isAutomotive ? "ai-automotive" : "ai-architecture";
+  let customOption = modelSelect.querySelector('option[value="custom"]');
+  if (customOption) customOption.remove();
+  let aiOption = modelSelect.querySelector('option[value="ai-concept"]');
+  if (!aiOption) {
+    aiOption = document.createElement("option");
+    aiOption.value = "ai-concept";
+    modelSelect.append(aiOption);
+  }
+  aiOption.textContent = title;
+  modelSelect.value = "ai-concept";
+  document.querySelector("#model-title").textContent = title;
+  currentModelLabel = objectLabel;
+  document.querySelector("#object-name").textContent = objectLabel;
+  refreshModelData();
+  applySection();
+  controls?.target.copy(modelBounds.getCenter(new THREE.Vector3()));
+  animateCamera("iso");
+  return nextModel;
 }
 
 function findMeshByName(files, name) {
@@ -1544,6 +1834,11 @@ async function generateConcept() {
   }
   lastConcept = { breakdown: parseBreakdown(chatText), mode, prompt: promptText };
   renderBreakdown(false);
+  try {
+    buildGenerated3DModel(mode, promptText);
+  } catch (error) {
+    console.error("Unable to build the generated 3D concept assembly.", error);
+  }
 
   if (imageError && !chatError) {
     aiSetStatus("done", "Concept preview and engineering breakdown ready (image service fallback used).");
@@ -1685,6 +1980,7 @@ window.__engivision = {
   generateConcept,
   getMode: () => activeMode,
   getLastConcept: () => lastConcept,
+  buildGenerated3DModel,
 };
 
 // Initial state: CAD Inspector is the default mode.
