@@ -304,3 +304,36 @@ h1, h2, h3, p { margin-top: 0; }
 .ai-part-note { display: block; margin-top: 2px; color: #777c87; font-size: 8.5px; }
 .ai-breakdown p { margin: 0; padding: 10px; color: #b8bdc6; font-size: 9.5px; line-height: 1.55; }
 .ai-block-loading { padding: 14px 10px; color: #7c828d; font: 8px var(--mono); letter-spacing: .05em; animation: pulse 1.1s ease-in-out infinite; }
+
+/* ---------- First-person walkthrough (Architecture Lab) ---------- */
+.walk-section[hidden] { display: none; }
+.walk-buttons { display: flex; flex-direction: column; gap: 7px; }
+.walk-button { width: 100%; min-height: 38px; display: flex; align-items: center; gap: 9px; padding: 0 11px; border: 1px solid #353841; border-radius: 5px; background: #20232a; color: #c3c7cf; font-size: 10.5px; text-align: left; cursor: pointer; transition: border-color .15s, background .15s, color .15s; }
+.walk-button svg { width: 16px; height: 16px; flex-shrink: 0; color: #8f959f; transition: color .15s; }
+.walk-button:hover:not(:disabled) { border-color: #58664b; color: #e4e7ec; }
+.walk-button:hover:not(:disabled) svg { color: var(--accent); }
+.walk-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.walk-button:disabled { opacity: .45; cursor: not-allowed; }
+.walk-button.active { border-color: #65784e; background: #2a3424; color: var(--accent); box-shadow: inset 0 0 0 1px #4c5c3d; }
+.walk-button.active svg { color: var(--accent); }
+.walk-hint { margin: 11px 0 0; color: #777c87; font-size: 9px; line-height: 1.5; }
+.walk-button.active ~ .walk-hint, .walk-buttons:has(.active) + .walk-hint { color: #93aa78; }
+.viewport.walkthrough { border-color: #5d7146; box-shadow: inset 0 0 0 1px #b6f36a26; }
+.viewport.walkthrough .canvas-host { cursor: grab; }
+.viewport.walkthrough .canvas-host:active { cursor: grabbing; }
+.walk-banner { position: absolute; z-index: 4; top: 79px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 9px; padding: 7px 10px 7px 11px; border: 1px solid #65784e; border-radius: 6px; background: #1b211ae8; color: #d7e9c2; font: 8.5px var(--mono); letter-spacing: .05em; white-space: nowrap; box-shadow: 0 6px 18px #0b0d10aa; pointer-events: auto; }
+.walk-banner[hidden] { display: none; }
+.walk-banner-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px #b6f36a99; }
+.walk-banner-mode { color: var(--accent); }
+.walk-banner-keys { color: #8c977f; }
+.walk-banner-exit { margin-left: 2px; padding: 4px 8px; border: 1px solid #65784e; border-radius: 4px; background: #2b3624; color: #dcefc8; font: 8px var(--mono); letter-spacing: .05em; cursor: pointer; }
+.walk-banner-exit:hover { background: #374a2b; color: #fff; }
+.walk-banner-exit:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.viewport.walkthrough .model-hud { opacity: .25; transition: opacity .2s; }
+.viewport.walkthrough .viewport-tools .view-presets,
+.viewport.walkthrough .viewport-tools #measure-toggle,
+.viewport.walkthrough .viewport-tools #reset-camera { opacity: .4; pointer-events: none; }
+@media (max-width: 700px) {
+  .walk-banner { top: 64px; gap: 6px; padding: 6px 7px; font-size: 7px; }
+  .walk-banner-keys { display: none; }
+}

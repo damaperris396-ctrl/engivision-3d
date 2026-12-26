@@ -1155,7 +1155,9 @@ let hasRendered = false;
 function render() {
   if (!renderer) return;
   requestAnimationFrame(render);
-  controls.update(Math.min(clock.getDelta(), 0.05));
+  const delta = Math.min(clock.getDelta(), 0.05);
+  if (walkthroughActive) updateWalkthrough(delta);
+  else controls.update(delta);
   renderer.render(scene, camera);
   if (!hasRendered) {
     hasRendered = true;
@@ -1271,6 +1273,7 @@ document.querySelector("#measure-toggle").addEventListener("click", (event) => {
   measureMode = !measureMode;
   event.currentTarget.classList.toggle("active", measureMode);
   event.currentTarget.setAttribute("aria-pressed", String(measureMode));
+  if (measureMode && typeof exitWalkthrough === "function" && walkthroughActive) exitWalkthrough();
   if (controls) controls.enabled = !measureMode;
   if (measureMode) {
     clearMeasurement();
@@ -1440,6 +1443,11 @@ function setWorkspaceMode(mode) {
   if (status) status.textContent = definition.status;
   const isLab = activeMode !== "cad";
   aiPanel.hidden = !isLab;
+  const walkPanel = document.querySelector("#walk-panel");
+  if (walkPanel) walkPanel.hidden = activeMode !== "architecture";
+  // walkthroughReady is set once the walkthrough module block has initialised
+  // (it runs after this function on first load).
+  if (activeMode !== "architecture" && walkthroughReady) exitWalkthroughBare();
   // A sketch belongs to the lab it was uploaded in; prompt-only tabs ignore any leftover sketch from another lab.
   const consumeSketch = isLab && document.querySelector(".ai-tab.active")?.dataset.aiInput === "sketch";
   if (isLab) {
@@ -1981,6 +1989,14 @@ window.__engivision = {
   getMode: () => activeMode,
   getLastConcept: () => lastConcept,
   buildGenerated3DModel,
+  getCamera: () => ({
+    position: camera.position.toArray().map((v) => Number(v.toFixed(3))),
+    rotation: [camera.rotation.x, camera.rotation.y, camera.rotation.z].map((v) => Number(v.toFixed(3))),
+    target: controls ? controls.target.toArray().map((v) => Number(v.toFixed(3))) : null,
+    controlsEnabled: controls ? controls.enabled : false,
+  }),
+  isWalking: () => walkthroughActive,
+  isCrouching: () => walkCrouch,
 };
 
 // Initial state: CAD Inspector is the default mode.
@@ -2047,3 +2063,368 @@ if (puterConnect) {
   window.addEventListener("focus", () => { refreshPuterSession(); });
   refreshPuterSession();
 }
+
+/* =====================================================================
+ * First-person walkthrough (Architecture Lab only)
+ * "Walk Inside (WASD)" disables OrbitControls and drops the camera inside
+ * the building at eye level (y = 1.7). WASD / arrow keys walk, mouse-drag
+ * looks around, "Crouch / Low View" drops to y = 0.75, and Esc (or Exit)
+ * smoothly restores OrbitControls and the exterior ISO view.
+ * ===================================================================== */
+
+var walkthroughReady = false;
+// Declared with var so render() (called during module init, before this block
+// runs) can safely read it without hitting the temporal dead zone.
+var walkthroughActive = false;
+
+const WALK_EYE_HEIGHT = 1.7;
+const WALK_CROUCH_HEIGHT = 0.75;
+const WALK_SPEED = 2.6;          // units per second at eye level
+const WALK_CROUCH_SPEED = 1.6;
+const WALK_LOOK_SENSITIVITY = 0.0042;
+const WALK_HEIGHT_LERP = 7;      // how fast eye/crouch height blends
+
+let walkCrouch = false;
+let walkYaw = 0;
+let walkPitch = 0;
+let walkTargetHeight = WALK_EYE_HEIGHT;
+let walkCurrentHeight = WALK_EYE_HEIGHT;
+let walkBounds = null;
+let walkSavedState = null;
+let walkLooking = false;
+let walkLastPointer = null;
+let walkTransition = null;
+const walkKeys = new Set();
+
+const walkToggle = document.querySelector("#walk-toggle");
+const walkToggleLabel = document.querySelector("#walk-toggle-label");
+const crouchToggle = document.querySelector("#crouch-toggle");
+const crouchToggleLabel = document.querySelector("#crouch-toggle-label");
+const walkHint = document.querySelector("#walk-hint");
+const walkBanner = document.querySelector("#walk-banner");
+const walkBannerMode = document.querySelector("#walk-banner-mode");
+const walkExitButton = document.querySelector("#walk-exit");
+const viewportEl = document.querySelector("#viewport");
+
+function setWalkUi() {
+  walkToggle.classList.toggle("active", walkthroughActive);
+  walkToggle.setAttribute("aria-pressed", String(walkthroughActive));
+  walkToggleLabel.textContent = walkthroughActive ? "Exit Walkthrough" : "Walk Inside (WASD)";
+  crouchToggle.disabled = !walkthroughActive;
+  crouchToggle.classList.toggle("active", walkthroughActive && walkCrouch);
+  crouchToggle.setAttribute("aria-pressed", String(walkthroughActive && walkCrouch));
+  crouchToggleLabel.textContent = walkthroughActive && walkCrouch ? "Crouch / Low View · ON" : "Crouch / Low View";
+  viewportEl.classList.toggle("walkthrough", walkthroughActive);
+  walkBanner.hidden = !walkthroughActive;
+  if (walkthroughActive) {
+    walkBannerMode.textContent = walkCrouch ? "LOW VIEW · y 0.75" : "EYE LEVEL · y 1.7";
+    walkHint.textContent = walkCrouch
+      ? "Low view at y = 0.75 — inspect under counters, sinks and foundation ducts. W A S D / arrows to move, drag to look, Esc to exit."
+      : "You are inside at eye level (y = 1.7). Move with W A S D or the arrow keys, drag to look around. Esc exits.";
+  } else {
+    walkHint.textContent = "Enter the building at eye level (y = 1.7), move with W A S D or the arrow keys, and drag to look around. Esc exits.";
+  }
+}
+
+function walkthroughStartPose() {
+  // Stand in the open front-left bay just inside the glazed facade and look
+  // diagonally into the room toward the mezzanine and dining table, so the
+  // first view has a clear sightline instead of staring into the counter block.
+  const bounds = getModelBounds();
+  const size = bounds.getSize(new THREE.Vector3());
+  const center = bounds.getCenter(new THREE.Vector3());
+  const height = Math.max(size.y, 0.001);
+  const footY = bounds.min.y;
+  const startY = footY + WALK_EYE_HEIGHT;
+  const startX = center.x - size.x * 0.12;
+  const startZ = center.z + size.z * 0.3;
+  return {
+    position: new THREE.Vector3(startX, startY, startZ),
+    yaw: -0.26, // camera yaw 0 faces -Z; negative looks slightly right toward the room
+    pitch: -0.08,
+    bounds,
+    footY,
+    height,
+  };
+}
+
+function enterWalkthrough() {
+  if (walkthroughActive) return;
+  if (activeMode !== "architecture") {
+    showToast("Walkthrough is available in Architecture Lab.");
+    return;
+  }
+  if (!controls) return;
+  if (measureMode) document.querySelector("#measure-toggle")?.click();
+  walkSavedState = {
+    position: camera.position.clone(),
+    quaternion: camera.quaternion.clone(),
+    target: controls.target.clone(),
+    enabled: controls.enabled,
+  };
+  const pose = walkthroughStartPose();
+  walkBounds = pose.bounds;
+  walkthroughActive = true;
+  walkCrouch = false;
+  walkTargetHeight = WALK_EYE_HEIGHT;
+  walkCurrentHeight = pose.position.y;
+  walkYaw = pose.yaw;
+  walkPitch = pose.pitch;
+  controls.enabled = false;
+  walkKeys.clear();
+  // Start from the current camera pose and glide to the interior start point.
+  const fromPose = { yaw: camYawOf(camera), pitch: camPitchOf(camera), position: camera.position.clone() };
+  walkTransition = {
+    fromPos: fromPose.position,
+    fromYaw: fromPose.yaw,
+    fromPitch: fromPose.pitch,
+    toPos: pose.position.clone(),
+    toYaw: pose.yaw,
+    toPitch: pose.pitch,
+    startedAt: performance.now(),
+    duration: 620,
+  };
+  applyWalkCameraPose(walkYaw, walkPitch, camera.position.y);
+  setWalkUi();
+  showToast("Walkthrough on — W A S D to move, drag to look, Esc to exit.");
+}
+
+function camYawOf(object) {
+  const direction = new THREE.Vector3();
+  object.getWorldDirection(direction);
+  return Math.atan2(-direction.x, -direction.z);
+}
+
+function camPitchOf(object) {
+  const direction = new THREE.Vector3();
+  object.getWorldDirection(direction);
+  return Math.asin(THREE.MathUtils.clamp(direction.y, -1, 1));
+}
+
+function applyWalkCameraPose(yaw, pitch, height) {
+  camera.rotation.order = "YXZ";
+  camera.rotation.y = yaw;
+  camera.rotation.x = pitch;
+  camera.rotation.z = 0;
+  if (height !== undefined) camera.position.y = height;
+}
+
+function exitWalkthroughBare() {
+  if (!walkthroughActive && !walkTransition) return;
+  const wasWalking = walkthroughActive;
+  walkthroughActive = false;
+  walkCrouch = false;
+  walkKeys.clear();
+  walkLooking = false;
+  walkLastPointer = null;
+  if (walkTransition) cancelAnimationFrame(walkTransition);
+  walkTransition = null;
+  if (controls) {
+    controls.enabled = walkSavedState?.enabled ?? true;
+  }
+  if (wasWalking) {
+    // Put the exterior camera back immediately so the next mode starts outside.
+    const saved = walkSavedState || {};
+    const centered = getModelBounds().getCenter(new THREE.Vector3());
+    const target = saved.target ? saved.target.clone() : centered;
+    const home = computeExteriorCameraPose(target);
+    camera.position.copy(home.position);
+    camera.rotation.order = "XYZ";
+    camera.lookAt(target);
+    if (controls) {
+      controls.target.copy(target);
+      controls.update();
+    }
+  }
+  walkSavedState = null;
+  setWalkUi();
+}
+
+function exitWalkthrough() {
+  if (!walkthroughActive) return;
+  if (walkTransition && !walkTransition.toPos) return; // already exiting
+  // Smoothly restore the exterior camera and OrbitControls.
+  const fromPos = camera.position.clone();
+  const fromQuat = camera.quaternion.clone();
+  const saved = walkSavedState || {};
+  const controlsTarget = saved.target ? saved.target.clone() : getModelBounds().getCenter(new THREE.Vector3());
+  const home = computeExteriorCameraPose(controlsTarget);
+  const homePos = home.position;
+  walkthroughActive = false;
+  walkCrouch = false;
+  walkKeys.clear();
+  walkLooking = false;
+  walkLastPointer = null;
+  walkTransition = null;
+  controls.enabled = false; // handed back once the glide finishes
+  const restoreCamera = new THREE.PerspectiveCamera();
+  restoreCamera.position.copy(homePos);
+  restoreCamera.lookAt(controlsTarget);
+  const toQuat = restoreCamera.quaternion.clone();
+  const startedAt = performance.now();
+  const duration = 620;
+  const tick = (now) => {
+    const progress = Math.min((now - startedAt) / duration, 1);
+    const eased = 1 - (1 - progress) ** 3;
+    camera.position.lerpVectors(fromPos, homePos, eased);
+    camera.quaternion.slerpQuaternions(fromQuat, toQuat, eased);
+    if (progress < 1) {
+      walkTransition = requestAnimationFrame(tick);
+    } else {
+      walkTransition = null;
+      camera.position.copy(homePos);
+      camera.quaternion.copy(toQuat);
+      if (controls) {
+        controls.target.copy(controlsTarget);
+        controls.enabled = true;
+        controls.update();
+      }
+      camera.rotation.order = "XYZ";
+      walkSavedState = null;
+    }
+  };
+  walkTransition = requestAnimationFrame(tick);
+  setWalkUi();
+  showToast("Walkthrough ended — exterior view restored.");
+}
+
+function computeExteriorCameraPose(center) {
+  // Same framing rules as animateCamera("iso"): the generated building uses the
+  // corner-projected fit, sample assemblies keep the original ISO fit.
+  const direction = cameraPresets.iso.clone().normalize();
+  const bounds = getModelBounds();
+  let distance;
+  if (activeModel.userData.aiConceptModel) {
+    distance = fitDistanceForGeneratedModel(bounds, center, direction);
+  } else {
+    const size = bounds.getSize(new THREE.Vector3());
+    const fitSize = new THREE.Vector3(size.z, size.y, size.z);
+    const halfFov = THREE.MathUtils.degToRad(camera.fov / 2);
+    const verticalFit = fitSize.y / (2 * Math.tan(halfFov));
+    const horizontalFit = fitSize.x / (2 * Math.tan(halfFov) * camera.aspect);
+    const minDistance = Math.max(2.8, fitSize.z * 0.62);
+    distance = Math.max(verticalFit, horizontalFit, fitSize.z, minDistance) * 1.28;
+  }
+  return { position: center.clone().addScaledVector(direction, distance), direction };
+}
+
+function toggleWalkCrouch() {
+  if (!walkthroughActive) return;
+  walkCrouch = !walkCrouch;
+  walkTargetHeight = walkCrouch ? WALK_CROUCH_HEIGHT : WALK_EYE_HEIGHT;
+  setWalkUi();
+}
+
+function walkVerticalBounds() {
+  if (!walkBounds) return { min: 0.4, max: 1.7 };
+  const foot = walkBounds.min.y;
+  return { min: foot + 0.45, max: foot + walkBounds.max.y - 0.25 };
+}
+
+function updateWalkthrough(delta) {
+  // Intro glide from the exterior camera into the building.
+  if (walkTransition && walkTransition.toPos) {
+    const { fromPos, toPos, fromYaw, toYaw, fromPitch, toPitch, startedAt, duration } = walkTransition;
+    const progress = Math.min((performance.now() - startedAt) / duration, 1);
+    const eased = 1 - (1 - progress) ** 3;
+    const yaw = fromYaw + (toYaw - fromYaw) * eased;
+    const pitch = fromPitch + (toPitch - fromPitch) * eased;
+    const pos = fromPos.clone().lerp(toPos, eased);
+    walkYaw = yaw;
+    walkPitch = pitch;
+    walkCurrentHeight = pos.y;
+    camera.position.copy(pos);
+    applyWalkCameraPose(yaw, pitch, undefined);
+    if (progress >= 1) walkTransition = null;
+    return;
+  }
+
+  const forward = new THREE.Vector3(-Math.sin(walkYaw), 0, -Math.cos(walkYaw));
+  const right = new THREE.Vector3(Math.cos(walkYaw), 0, -Math.sin(walkYaw));
+  const move = new THREE.Vector3();
+  if (walkKeys.has("KeyW") || walkKeys.has("ArrowUp")) move.add(forward);
+  if (walkKeys.has("KeyS") || walkKeys.has("ArrowDown")) move.sub(forward);
+  if (walkKeys.has("KeyD") || walkKeys.has("ArrowRight")) move.add(right);
+  if (walkKeys.has("KeyA") || walkKeys.has("ArrowLeft")) move.sub(right);
+  if (move.lengthSq() > 0) {
+    move.normalize().multiplyScalar((walkCrouch ? WALK_CROUCH_SPEED : WALK_SPEED) * delta);
+    camera.position.add(move);
+  }
+  // Clamp walking to the building footprint (with a small outside allowance).
+  if (walkBounds) {
+    const pad = 0.25;
+    camera.position.x = THREE.MathUtils.clamp(camera.position.x, walkBounds.min.x - pad, walkBounds.max.x + pad);
+    camera.position.z = THREE.MathUtils.clamp(camera.position.z, walkBounds.min.z - pad, walkBounds.max.z + pad);
+  }
+  // Blend the camera toward eye level (1.7) or crouch height (0.75) above the floor.
+  const footY = walkBounds ? walkBounds.min.y : 0;
+  const targetY = footY + walkTargetHeight;
+  walkCurrentHeight += (targetY - walkCurrentHeight) * Math.min(1, WALK_HEIGHT_LERP * delta);
+  walkCurrentHeight = Math.abs(targetY - walkCurrentHeight) < 0.002 ? targetY : walkCurrentHeight;
+  const limits = walkVerticalBounds();
+  camera.position.y = THREE.MathUtils.clamp(walkCurrentHeight, limits.min, limits.max);
+  applyWalkCameraPose(walkYaw, walkPitch, undefined);
+}
+
+// Button + keyboard wiring
+walkToggle.addEventListener("click", () => {
+  if (walkthroughActive) exitWalkthrough();
+  else enterWalkthrough();
+});
+crouchToggle.addEventListener("click", toggleWalkCrouch);
+walkExitButton.addEventListener("click", exitWalkthrough);
+
+window.addEventListener("keydown", (event) => {
+  if (!walkthroughActive) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    exitWalkthrough();
+    return;
+  }
+  if (["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.code)) {
+    event.preventDefault();
+    walkKeys.add(event.code);
+  }
+});
+window.addEventListener("keyup", (event) => {
+  walkKeys.delete(event.code);
+});
+window.addEventListener("blur", () => walkKeys.clear());
+
+// Mouse-drag look-around inside the viewport (no pointer lock needed).
+function walkLookStart(event) {
+  if (!walkthroughActive || (walkTransition && walkTransition.toPos)) return;
+  if (event.button !== 0 && event.pointerType === "mouse") return;
+  walkLooking = true;
+  walkLastPointer = { x: event.clientX, y: event.clientY };
+  renderer?.domElement.setPointerCapture?.(event.pointerId);
+  event.preventDefault();
+}
+function walkLookMove(event) {
+  if (!walkthroughActive || !walkLooking || !walkLastPointer) return;
+  const dx = event.clientX - walkLastPointer.x;
+  const dy = event.clientY - walkLastPointer.y;
+  walkLastPointer = { x: event.clientX, y: event.clientY };
+  walkYaw -= dx * WALK_LOOK_SENSITIVITY;
+  walkPitch = THREE.MathUtils.clamp(walkPitch - dy * WALK_LOOK_SENSITIVITY, -1.25, 1.25);
+}
+function walkLookEnd() {
+  walkLooking = false;
+  walkLastPointer = null;
+}
+if (renderer) {
+  renderer.domElement.addEventListener("pointerdown", walkLookStart);
+  renderer.domElement.addEventListener("pointermove", walkLookMove);
+  renderer.domElement.addEventListener("pointerup", walkLookEnd);
+  renderer.domElement.addEventListener("pointercancel", walkLookEnd);
+  renderer.domElement.addEventListener("pointerleave", walkLookEnd);
+}
+
+// Camera preset buttons and Reset View double as an exit while walking.
+document.querySelectorAll(".preset-button").forEach((button) => {
+  button.addEventListener("click", () => { if (walkthroughActive) exitWalkthrough(); });
+});
+document.querySelector("#reset-camera").addEventListener("click", () => { if (walkthroughActive) exitWalkthrough(); });
+
+setWalkUi();
+walkthroughReady = true;
