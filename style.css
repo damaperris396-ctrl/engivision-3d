@@ -133,6 +133,10 @@ h1, h2, h3, p { margin-top: 0; }
 .model-hud > div > span { color: #777e89; font: 8px var(--mono); letter-spacing: .06em; }
 .model-hud strong { color: #cdd1d8; font: 10px var(--mono); font-weight: 400; }
 .model-hud .hud-dimensions { min-width: 148px; }
+.model-hud .hud-part { width: 150px; }
+.model-hud .hud-part strong { overflow: hidden; color: #cfe9b0; text-overflow: ellipsis; white-space: nowrap; }
+.model-hud .hud-part.active { border-color: #65784e; background: #202a1eeb; }
+.model-hud .hud-part.active > span { color: #93aa78; }
 .measurement-card { position: absolute; z-index: 3; left: 21px; bottom: 87px; min-width: 220px; padding: 10px 12px; border: 1px solid #444c3d; border-radius: 6px; background: #1b1f1beF; pointer-events: none; }
 .measurement-card[hidden] { display: none; }
 .measurement-heading { display: flex; align-items: center; gap: 7px; color: #d2e6bd; font-size: 10px; }
@@ -174,11 +178,12 @@ h1, h2, h3, p { margin-top: 0; }
   .viewport { height: 440px; flex: 0 0 440px; }
   .canvas-host { min-height: 0; height: 100%; }
   .inspector { height: auto; min-height: initial; flex: 0 0 auto; overflow: visible; }
-  .model-hud { top: 72px; left: 12px; gap: 4px; }
+  .model-hud { top: 72px; left: 12px; right: 12px; gap: 4px; flex-wrap: wrap; }
   .model-hud > div { min-width: 64px; padding: 6px 7px; }
   .model-hud > div > span { font-size: 7px; }
   .model-hud strong { font-size: 9px; }
   .model-hud .hud-dimensions { min-width: 127px; }
+  .model-hud .hud-part { flex: 1 1 100%; width: auto; }
   .measure-button { gap: 4px; padding: 8px 6px; font-size: 7px; }
   .viewport-tools { gap: 4px; }
   .preset-button { min-width: 28px; padding: 7px 3px; }

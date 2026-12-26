@@ -117,6 +117,7 @@ let measureMode = false;
 let measurementStart = null;
 let measurementSerial = 0;
 let loadSequence = 0;
+let currentModelLabel = "Housing assembly";
 let cameraAnimation;
 scene.add(activeModel);
 
@@ -200,7 +201,14 @@ function getModelBounds() {
 
 function updateHud() {
   const bounds = getModelBounds();
-  if (bounds.isEmpty()) return;
+  if (bounds.isEmpty()) {
+    document.querySelector("#hud-mesh-count").textContent = modelMeshes.length.toLocaleString();
+    document.querySelector("#triangle-count").textContent = "0";
+    document.querySelector("#vertex-count").textContent = "0";
+    document.querySelector("#model-dimensions").textContent = "—";
+    document.querySelector("#part-count").textContent = modelMeshes.length.toLocaleString();
+    return;
+  }
   modelBounds.copy(bounds);
   const size = bounds.getSize(new THREE.Vector3());
   modelDiameter = Math.max(size.x, size.y, size.z, 0.001);
@@ -213,10 +221,30 @@ function updateHud() {
     triangles += (object.geometry.index ? object.geometry.index.count : position.count) / 3 * instanceCount;
     vertices += position.count * instanceCount;
   });
+  document.querySelector("#hud-mesh-count").textContent = modelMeshes.length.toLocaleString();
   document.querySelector("#triangle-count").textContent = Math.round(triangles).toLocaleString();
   document.querySelector("#vertex-count").textContent = vertices.toLocaleString();
   document.querySelector("#model-dimensions").textContent = `${formatNumber(size.x)} × ${formatNumber(size.y)} × ${formatNumber(size.z)}`;
   document.querySelector("#part-count").textContent = modelMeshes.length.toLocaleString();
+}
+
+function updateHudSelection() {
+  const part = document.querySelector("#hud-part");
+  const name = document.querySelector("#hud-part-name");
+  if (!selectedMesh) {
+    part.classList.remove("active");
+    name.textContent = "None";
+    name.title = "Click a part in the viewport to inspect it";
+    document.querySelector("#object-name").textContent = currentModelLabel;
+    document.querySelector("#measurement-title").textContent = "Point-to-point";
+    return;
+  }
+  const partName = selectedMesh.name.trim() || `Mesh ${modelMeshes.indexOf(selectedMesh) + 1}`;
+  part.classList.add("active");
+  if (name.textContent !== partName) {
+    name.textContent = partName;
+    name.title = partName;
+  }
 }
 
 function setCustomMaterialMode(surface, enabled) {
@@ -347,6 +375,7 @@ function clearSelection() {
   selectedMesh = null;
   selectedOriginalMaterials = null;
   selectedHighlightMaterials = null;
+  updateHudSelection();
 }
 
 function updateSelectionList() {
@@ -363,6 +392,8 @@ function selectMesh(object) {
   selectedMesh = object;
   selectedOriginalMaterials = object.material;
   const sourceMaterials = Array.isArray(object.material) ? object.material : [object.material];
+  const partName = object.name.trim() || `Mesh ${modelMeshes.indexOf(object) + 1}`;
+  object.name = partName;
   selectedHighlightMaterials = sourceMaterials.map((source) => {
     const highlight = source.clone();
     if (highlight.emissive) {
@@ -378,9 +409,9 @@ function selectMesh(object) {
   object.material = Array.isArray(selectedOriginalMaterials)
     ? selectedHighlightMaterials
     : selectedHighlightMaterials[0];
-  const partName = object.name.trim() || `Mesh ${modelMeshes.indexOf(object) + 1}`;
   document.querySelector("#object-name").textContent = partName;
   document.querySelector("#measurement-title").textContent = partName;
+  updateHudSelection();
   updateSelectionList();
 }
 
@@ -524,6 +555,7 @@ function setModel(name) {
   document.querySelector("#explode-value").value = "0%";
   definition.create();
   document.querySelector("#model-title").textContent = definition.title;
+  currentModelLabel = definition.object;
   document.querySelector("#object-name").textContent = definition.object;
   refreshModelData();
   if (sectionEnabled) applySection();
@@ -666,6 +698,7 @@ async function loadCustomModel(fileList) {
     customOption.textContent = title;
     modelSelect.value = "custom";
     document.querySelector("#model-title").textContent = title;
+    currentModelLabel = "Select a mesh part";
     document.querySelector("#object-name").textContent = "Select a mesh part";
     showToast(`Loaded ${modelFile.name}`);
   } catch (error) {
@@ -877,11 +910,26 @@ document.querySelector("#measure-toggle").addEventListener("click", (event) => {
   }
 });
 if (renderer) {
+  let pointerDown = null;
+  renderer.domElement.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    pointerDown = { x: event.clientX, y: event.clientY, time: performance.now() };
+  });
   renderer.domElement.addEventListener("click", (event) => {
+    const moved = pointerDown
+      ? Math.hypot(event.clientX - pointerDown.x, event.clientY - pointerDown.y)
+      : 0;
+    const duration = pointerDown ? performance.now() - pointerDown.time : 0;
+    pointerDown = null;
+    if (moved > 5 || duration > 600) return;
     const hit = pickModelPoint(event);
-    if (!hit) return;
+    if (!hit) {
+      if (!measureMode && selectedMesh) clearSelection();
+      return;
+    }
     document.querySelector("#measurement-card").hidden = false;
     if (measureMode) measurePoint(hit.point);
+    else if (hit.object === selectedMesh) clearSelection();
     else selectMesh(hit.object);
   });
 }
