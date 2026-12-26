@@ -143,6 +143,8 @@ h1, h2, h3, p { margin-top: 0; }
 .measurement-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px #b6f36a75; }
 .measurement-value { margin-top: 7px; color: #f0f3ec; font: 12px var(--mono); }
 .measurement-delta { margin-top: 5px; color: #a4ae98; font: 9px var(--mono); }
+.measurement-delta:empty { display: none; }
+.measurement-hint { margin-top: 6px; padding-top: 6px; border-top: 1px solid #34402f; color: #8c977f; font: 8px var(--mono); letter-spacing: .04em; }
 .measure-button { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border: 1px solid #343740; border-radius: 5px; background: #1b1e24e8; color: #a5a9b2; font: 8px var(--mono); letter-spacing: .06em; cursor: pointer; pointer-events: auto; }
 .measure-button svg { width: 14px; height: 14px; }
 .measure-button:hover, .measure-button.active { color: var(--accent); border-color: #758b5c; background: #2a3224; }

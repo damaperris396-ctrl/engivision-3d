@@ -122,7 +122,7 @@ let sectionEnabled = false;
 let sectionAxis = "x";
 let measureMode = false;
 let measurementStart = null;
-let measurementSerial = 0;
+let measurementStartMarker = null;
 let loadSequence = 0;
 let currentModelLabel = "Housing assembly";
 let cameraAnimation;
@@ -368,14 +368,21 @@ function clearMeasurement() {
   while (measurementGroup.children.length) {
     const object = measurementGroup.children[0];
     measurementGroup.remove(object);
-    object.geometry?.dispose();
+    if (!object.userData.sharedGeometry) object.geometry?.dispose();
     if (Array.isArray(object.material)) object.material.forEach((entry) => entry.dispose());
     else object.material?.dispose();
   }
   measurementStart = null;
+  measurementStartMarker = null;
   document.querySelector("#measurement-distance").textContent = "Select two points on the model";
   document.querySelector("#measurement-delta").textContent = "";
   document.querySelector("#measurement-title").textContent = "Point-to-point";
+  setMeasurementHint("Click any two points on the model");
+}
+
+function setMeasurementHint(text) {
+  const hint = document.querySelector("#measurement-hint");
+  if (hint) hint.textContent = text;
 }
 
 function clearSelection() {
@@ -796,39 +803,48 @@ function pickModelPoint(event) {
   return intersections.find((hit) => !sectionEnabled || sectionPlane.distanceToPoint(hit.point) >= -1e-5);
 }
 
-function addMeasurementMarker(point) {
-  const radius = Math.max(modelDiameter * 0.009, 0.012);
+function addMeasurementMarker(point, color = 0xb6f36a) {
+  const radius = Math.max(modelDiameter * 0.012, 0.016);
   const marker = new THREE.Mesh(
     new THREE.SphereGeometry(radius, 16, 12),
-    new THREE.MeshBasicMaterial({ color: 0xb6f36a, depthTest: false }),
+    new THREE.MeshBasicMaterial({ color, depthTest: false }),
   );
   marker.position.copy(point);
   marker.renderOrder = 20;
   measurementGroup.add(marker);
+  return marker;
 }
 
 function measurePoint(point) {
-  if (!measurementStart) {
-    clearMeasurement();
-    measurementStart = point.clone();
-    addMeasurementMarker(measurementStart);
+  const end = point.clone();
+  if (measurementStart === null) {
+    // First click of a measurement. Any previous result stays on screen until
+    // the new measurement is complete, or is replaced once the first point is placed.
+    if (measurementGroup.children.length > 0) clearMeasurement();
+    measurementStart = end.clone();
+    measurementStartMarker = addMeasurementMarker(measurementStart, 0xffffff);
     document.querySelector("#measurement-title").textContent = "Select second point";
     document.querySelector("#measurement-distance").textContent = "First point selected";
+    document.querySelector("#measurement-delta").textContent = "";
+    setMeasurementHint("Click a second point to measure");
     return;
   }
-  const end = point.clone();
+  const start = measurementStart.clone();
+  if (measurementStartMarker) measurementStartMarker.material.color.setHex(0xb6f36a);
   addMeasurementMarker(end);
   const line = new THREE.Line(
-    new THREE.BufferGeometry().setFromPoints([measurementStart, end]),
+    new THREE.BufferGeometry().setFromPoints([start, end]),
     new THREE.LineBasicMaterial({ color: 0xb6f36a, depthTest: false }),
   );
   line.renderOrder = 19;
   measurementGroup.add(line);
-  const delta = end.clone().sub(measurementStart);
+  const delta = end.clone().sub(start);
   document.querySelector("#measurement-title").textContent = "Point-to-point distance";
   document.querySelector("#measurement-distance").textContent = `${formatNumber(delta.length())} units`;
   document.querySelector("#measurement-delta").textContent = `ΔX ${formatNumber(delta.x)}  ·  ΔY ${formatNumber(delta.y)}  ·  ΔZ ${formatNumber(delta.z)}`;
+  setMeasurementHint("Click any point to start a new measurement");
   measurementStart = null;
+  measurementStartMarker = null;
 }
 
 function resize() {
@@ -965,11 +981,15 @@ document.querySelector("#measure-toggle").addEventListener("click", (event) => {
   measureMode = !measureMode;
   event.currentTarget.classList.toggle("active", measureMode);
   event.currentTarget.setAttribute("aria-pressed", String(measureMode));
-  document.querySelector("#measurement-card").hidden = !measureMode && measurementGroup.children.length === 0;
   if (controls) controls.enabled = !measureMode;
   if (measureMode) {
     clearMeasurement();
     document.querySelector("#measurement-card").hidden = false;
+    setMeasurementHint("Click any two points on the model");
+  } else {
+    // Turning the tool off removes the measurement markers and line.
+    clearMeasurement();
+    document.querySelector("#measurement-card").hidden = true;
   }
 });
 if (renderer) {
@@ -986,13 +1006,15 @@ if (renderer) {
     pointerDown = null;
     if (moved > 5 || duration > 600) return;
     const hit = pickModelPoint(event);
-    if (!hit) {
-      if (!measureMode && selectedMesh) clearSelection();
+    if (measureMode) {
+      if (hit) measurePoint(hit.point);
       return;
     }
-    document.querySelector("#measurement-card").hidden = false;
-    if (measureMode) measurePoint(hit.point);
-    else if (hit.object === selectedMesh) clearSelection();
+    if (!hit) {
+      if (selectedMesh) clearSelection();
+      return;
+    }
+    if (hit.object === selectedMesh) clearSelection();
     else selectMesh(hit.object);
   });
 }
