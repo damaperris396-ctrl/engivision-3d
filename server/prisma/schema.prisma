@@ -1,0 +1,391 @@
+// Roomify Studio 2.0 — PostgreSQL schema
+// Tables: User, Project, SocialAccount, SocialVideo, ScheduledPost, CommentLog, AppSetting,
+//         SystemAlert, AdminEntry, SocialPlatformDefinition, AiModelPreset, ContentPrompt,
+//         NicheComment, SiteSetting
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Users
+// ---------------------------------------------------------------------------
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  username     String   @unique
+  passwordHash String
+  name         String
+  role         String   @default("USER") // USER | ADMIN
+  status       String   @default("ACTIVE") // ACTIVE | SUSPENDED
+  ageConfirmed Boolean  @default(false)
+  termsAcceptedAt DateTime?
+  lastLoginAt  DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  projects       Project[]
+  socialAccounts SocialAccount[]
+  scheduledPosts ScheduledPost[]
+  socialVideos   SocialVideo[]
+  settings       AppSetting?
+  contentPrompts ContentPrompt[]
+  nicheComments  NicheComment[]
+
+  @@index([email])
+  @@index([username])
+  @@index([role, status])
+}
+
+// ---------------------------------------------------------------------------
+// Projects — one 2D floor plan -> 3D render build
+// ---------------------------------------------------------------------------
+
+model Project {
+  id             String   @id @default(cuid())
+  userId         String
+  name           String
+  style          String   @default("Modern Minimalist")
+  lighting       Float    @default(0.65) // 0..1 studio lighting intensity
+  isPublic       Boolean  @default(false)
+  isFeatured     Boolean  @default(false)
+  status         String   @default("DRAFT") // DRAFT | RENDERING | READY | FAILED
+
+  // Cloud object keys (S3-compatible). Never store binary blobs in the DB.
+  sourceFileKey  String? // 2D input (original upload)
+  sourceImageUrl String? // previewable 2D URL / data URL
+  outputFileKey  String? // 3D render in object storage
+  renderedImage  String? // previewable 3D URL / data URL
+
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  videos         SocialVideo[]
+
+  @@index([userId, createdAt])
+  @@index([isPublic, createdAt])
+  @@index([isPublic, isFeatured, createdAt])
+  @@index([status])
+}
+
+// ---------------------------------------------------------------------------
+// Social accounts — encrypted OAuth credentials
+// ---------------------------------------------------------------------------
+
+model SocialAccount {
+  id           String    @id @default(cuid())
+  userId       String
+  platform     String // TIKTOK | INSTAGRAM | YOUTUBE | X | CUSTOM_*
+  platformId   String? // SocialPlatformDefinition.id for custom platforms
+  accountName  String
+  accountHandle String?
+  accountId    String // platform-side user id
+  brandColor   String?
+  connectionMode String   @default("OAUTH") // OAUTH | BEARER_TOKEN | WEBHOOK
+  publishEndpoint String?
+  commentEndpoint String?
+  webhookUrl   String?
+  accessToken  String // AES-256-GCM ciphertext
+  refreshToken String? // AES-256-GCM ciphertext
+  expiresAt    DateTime?
+  scopes       String[]
+  status       String    @default("CONNECTED") // CONNECTED | TOKEN_EXPIRED | RECONNECT | PAUSED
+  connectedAt  DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  scheduledPosts ScheduledPost[]
+
+  @@unique([userId, platform, accountId])
+  @@index([userId, platform])
+}
+
+// ---------------------------------------------------------------------------
+// Social videos — generated 9:16 MP4 assets
+// ---------------------------------------------------------------------------
+
+model SocialVideo {
+  id           String   @id @default(cuid())
+  userId       String
+  projectId    String?
+  title        String
+  hook         String
+  voiceover    String
+  captions     Json     @default("[]") // [{ startMs, endMs, text }]
+  hashtags     String[]
+  videoUrl     String?
+  videoFileKey String?
+  durationSec  Int      @default(15)
+  status       String   @default("QUEUED") // QUEUED | RENDERING | READY | FAILED
+  error        String?
+  source       String   @default("GENERATED") // GENERATED | UPLOAD | SAMPLE
+  isSample     Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  posts   ScheduledPost[]
+
+  @@index([userId])
+  @@index([projectId])
+  @@index([userId, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Scheduled posts — content queue
+// ---------------------------------------------------------------------------
+
+model ScheduledPost {
+  id              String    @id @default(cuid())
+  userId          String
+  videoId         String
+  accountId       String
+  platform        String // TIKTOK | INSTAGRAM | YOUTUBE | X
+  caption         String
+  hashtags        String[]
+  commentText     String?   // pinned first comment
+  scheduledFor    DateTime
+  status          String    @default("DRAFT") // DRAFT | QUEUED | PENDING_APPROVAL | PUBLISHING | PUBLISHED | FAILED | CANCELLED
+  approvalMode    Boolean   @default(true)
+  autopilot       Boolean   @default(false)
+  publishedAt     DateTime?
+  postUrl         String?
+  platformPostId  String?
+  attempts        Int       @default(0)
+  lastError       String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  user    User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  video   SocialVideo   @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  account SocialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  comments CommentLog[]
+
+  @@index([status, scheduledFor])
+  @@index([userId, scheduledFor])
+  @@index([accountId, status])
+}
+
+// ---------------------------------------------------------------------------
+// Comment log — auto-commenter audit trail
+// ---------------------------------------------------------------------------
+
+model CommentLog {
+  id            String    @id @default(cuid())
+  postId        String
+  platform      String
+  platformCommentId String? // null for our own replies
+  authorName    String?
+  authorId      String?
+  text          String
+  isOwnReply    Boolean   @default(false)
+  classification String?  // QUESTION | PRICING | COMPLIMENT | SPAM | OTHER
+  replyText     String?
+  replyStatus   String    @default("PENDING") // PENDING | POSTED | SKIPPED_SPAM | RATE_LIMITED | FAILED
+  postedAt      DateTime?
+  createdAt     DateTime  @default(now())
+
+  post ScheduledPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@index([postId, createdAt])
+  @@index([postId, replyStatus])
+  @@index([platformCommentId])
+}
+
+// ---------------------------------------------------------------------------
+// Per-user settings (autopilot / comment guidelines / recurring slots)
+// ---------------------------------------------------------------------------
+
+model AppSetting {
+  id                String   @id @default(cuid())
+  userId            String   @unique
+  autopilot         Boolean  @default(false)
+  approvalMode      Boolean  @default(true)
+  // Autonomous engine: "auto" (default, hands-off) | "manual" (queue for approval)
+  operationMode     String   @default("auto")
+  // Niche keywords/hashtags used by the prompt generator + niche discovery
+  nicheKeywords     Json     @default("[]") // string[]
+  // Daily cap for drip-fed outward niche comments (0 disables)
+  dailyNicheCommentsLimit Int @default(20)
+  commentsToday     Int      @default(0)
+  commentsTodayDate String   @default("")
+  // Hours in the day the dripper is allowed to post (e.g. 8 = 08:00–24:00)
+  activeHoursStart  Int      @default(8)
+  activeHoursEnd    Int      @default(24)
+  recurringSlots    Json     @default("[]") // [{ time: "10:00", platforms: ["TIKTOK", ...] }]
+  commentGuidelines String   @default("")
+  firstComment      String   @default("Want to turn your own 2D floor plan into a 3D render? Try Roomify Studio 2.0 via the link in bio!")
+  updatedAt         DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([operationMode])
+}
+
+// ---------------------------------------------------------------------------
+// Administrator directory — extra admin usernames / ids beyond User.role
+// ---------------------------------------------------------------------------
+
+model AdminEntry {
+  id        String   @id @default(cuid())
+  identifier String  @unique // username, email or user id
+  isRoot    Boolean  @default(false)
+  createdBy String?
+  createdAt DateTime @default(now())
+
+  @@index([identifier])
+}
+
+// ---------------------------------------------------------------------------
+// Social platform definitions — built-in presets + admin/user custom platforms
+// ---------------------------------------------------------------------------
+
+model SocialPlatformDefinition {
+  id             String   @id @default(cuid())
+  slug           String   @unique // TIKTOK | INSTAGRAM | YOUTUBE | X | custom-slug
+  name           String
+  isBuiltIn      Boolean  @default(false)
+  brandColor     String   @default("#5B4FE9")
+  connectionMode String   @default("OAUTH") // OAUTH | BEARER_TOKEN | WEBHOOK
+  authUrl        String?
+  tokenUrl       String?
+  publishEndpoint String?
+  commentEndpoint String?
+  webhookUrl     String?
+  enabled        Boolean  @default(true)
+  createdBy      String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([enabled])
+}
+
+// ---------------------------------------------------------------------------
+// AI models & architectural style prompt presets
+// ---------------------------------------------------------------------------
+
+model AiModelPreset {
+  id          String   @id @default(cuid())
+  name        String
+  provider    String   @default("gemini")
+  model       String
+  prompt      String   @db.Text
+  style       String   @default("*") // "*" applies to all styles, or a specific style name
+  type        String   @default("RENDER") // RENDER | VIDEO | TEXT
+  endpointUrl String?
+  apiKey      String? // AES-256-GCM ciphertext (never returned to clients)
+  isActive    Boolean  @default(true)
+  isDefault   Boolean  @default(false)
+  isBuiltIn   Boolean  @default(false)
+  // Daily quota + failover routing
+  priority    Int      @default(10) // lower number = tried first
+  dailyLimit  Int      @default(100) // max calls per day (0 = unlimited)
+  requestsToday Int    @default(0)
+  status      String   @default("active") // active | rate_limited
+  quotaResetAt DateTime?
+  lastUsedAt  DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([isActive])
+  @@index([style])
+  @@index([type])
+  @@index([type, status, priority])
+}
+
+// ---------------------------------------------------------------------------
+// Autonomous prompt history — guarantees the generator never repeats itself
+// ---------------------------------------------------------------------------
+
+model ContentPrompt {
+  id          String   @id @default(cuid())
+  userId      String
+  niche       String   @default("")
+  visual      String   @db.Text
+  voiceover   String   @db.Text
+  hook        String
+  hashtags    String[]
+  promptHash  String   @unique // sha256 of normalized prompt — dedupe key
+  status      String   @default("UNUSED") // UNUSED | USED | FAILED
+  videoId     String?
+  createdAt   DateTime @default(now())
+  usedAt      DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@index([createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Outbound niche comment log — one row per external video we commented on
+// ---------------------------------------------------------------------------
+
+model NicheComment{
+  id             String   @id @default(cuid())
+  userId         String
+  platform       String
+  targetVideoId  String
+  targetUrl      String?
+  authorName     String?
+  text           String   @db.Text
+  status         String   @default("POSTED") // PENDING_APPROVAL | POSTED | SKIPPED_DUP | FAILED
+  postedAt       DateTime?
+  createdAt      DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, platform, targetVideoId])
+  @@index([userId, createdAt])
+  @@index([userId, status])
+}
+
+// ---------------------------------------------------------------------------
+// Site-wide footer & legal settings (singleton row id = "default")
+// ---------------------------------------------------------------------------
+
+model SiteSetting {
+  id             String   @id @default("default")
+  brandTitle     String   @default("Roomify Studio")
+  tagline        String   @default("Turn 2D floor plans into photorealistic 3D renders and automate social publishing.")
+  businessName   String   @default("Roomify Studio")
+  address        String   @default("")
+  registrationId String   @default("")
+  supportEmail   String   @default("hello@roomify.studio")
+  copyrightLine  String   @default("")
+  footerLinks    Json     @default("[]") // [{ label, href }]
+  legalPolicies  Json     @default("{}") // { privacy, terms, refund, cookies } -> plain text
+  // Recipient for admin alert email notifications (falls back to ADMIN_ALERT_EMAIL env)
+  adminAlertEmail String  @default("")
+  updatedAt      DateTime @updatedAt
+}
+
+// ---------------------------------------------------------------------------
+// System alerts — admin notification hub (AI limits, manual mode, resets, etc.)
+// ---------------------------------------------------------------------------
+
+model SystemAlert {
+  id         String    @id @default(cuid())
+  // AI_LIMIT_EXHAUSTED | MANUAL_MODE_ACTIVE | DAILY_RESET | TOKEN_EXPIRED | SYSTEM
+  type       String
+  // high | warning | info
+  priority   String    @default("info")
+  title      String
+  message    String    @db.Text
+  metadata   Json      @default("{}")
+  readAt     DateTime?
+  emailSent  Boolean   @default(false)
+  emailError String?
+  createdAt  DateTime  @default(now())
+
+  @@index([readAt, createdAt])
+  @@index([type, createdAt])
+  @@index([priority, readAt])
+}

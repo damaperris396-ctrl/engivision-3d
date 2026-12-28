@@ -1,0 +1,158 @@
+# Roomify Studio 2.0 — horizontally scaled deployment
+#   nginx (load balancer) -> api-1 / api-2 / api-3 (stateless Express replicas)
+#   worker-1 / worker-2   -> BullMQ consumers (video, publish, comments, cleanup)
+#   postgres, redis       -> shared state
+#
+# Usage: docker compose up -d --build
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-roomify}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-roomify}
+      POSTGRES_DB: ${POSTGRES_DB:-roomify}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-roomify}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  migrate:
+    build:
+      context: ./server
+    command: ["sh", "-c", "npx prisma migrate deploy && node dist/seed-bootstrap.js"]
+    env_file: [./server/.env]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-roomify}:${POSTGRES_PASSWORD:-roomify}@postgres:5432/${POSTGRES_DB:-roomify}?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api-1:
+    build:
+      context: ./server
+    env_file: [./server/.env]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-roomify}:${POSTGRES_PASSWORD:-roomify}@postgres:5432/${POSTGRES_DB:-roomify}?schema=public
+      REDIS_URL: redis://redis:6379
+      PORT: "4000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:4000/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    deploy:
+      replicas: 1
+
+  api-2:
+    build:
+      context: ./server
+    env_file: [./server/.env]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-roomify}:${POSTGRES_PASSWORD:-roomify}@postgres:5432/${POSTGRES_DB:-roomify}?schema=public
+      REDIS_URL: redis://redis:6379
+      PORT: "4000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:4000/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  api-3:
+    build:
+      context: ./server
+    env_file: [./server/.env]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-roomify}:${POSTGRES_PASSWORD:-roomify}@postgres:5432/${POSTGRES_DB:-roomify}?schema=public
+      REDIS_URL: redis://redis:6379
+      PORT: "4000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:4000/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  worker-1:
+    build:
+      context: ./server
+    command: ["node", "dist/worker.js"]
+    env_file: [./server/.env]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-roomify}:${POSTGRES_PASSWORD:-roomify}@postgres:5432/${POSTGRES_DB:-roomify}?schema=public
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  worker-2:
+    build:
+      context: ./server
+    command: ["node", "dist/worker.js"]
+    env_file: [./server/.env]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-roomify}:${POSTGRES_PASSWORD:-roomify}@postgres:5432/${POSTGRES_DB:-roomify}?schema=public
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      api-1:
+        condition: service_healthy
+      api-2:
+        condition: service_healthy
+      api-3:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  redis-data:

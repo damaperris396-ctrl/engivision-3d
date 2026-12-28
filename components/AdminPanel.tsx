@@ -1,0 +1,910 @@
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useOutletContext } from "react-router";
+import {
+  Bot,
+  Boxes,
+  Bell,
+  CheckCircle2,
+  Database,
+  Film,
+  Gauge,
+  Loader2,
+  MessageSquare,
+  Plus,
+  RefreshCw,
+  Save,
+  ShieldCheck,
+  Trash2,
+} from "lucide-react";
+
+import {
+  api,
+  ApiError,
+  type AdminComment,
+  type AdminCounts,
+  type AdminEntry,
+  type AdminPlatform,
+  type AdminPost,
+  type AdminProject,
+  type AdminUser,
+  type AdminVideo,
+  type AiPreset,
+  type ApiFooterLink,
+  type ApiLegalPolicies,
+  type ApiSiteSettings,
+} from "../app/lib/api";
+import type { AuthContext } from "../type";
+import Navbar from "./Navbar";
+import Button from "./ui/Button";
+import { AlertsBanner, AlertsDrawer } from "./AlertCenter";
+import { useSystemAlerts } from "../app/lib/alerts-store";
+
+type AdminTab = "overview" | "projects" | "ai" | "social" | "footer";
+
+const TABS: Array<{ id: AdminTab; label: string; icon: typeof Gauge }> = [
+  { id: "overview", label: "Overview & Admins", icon: Gauge },
+  { id: "projects", label: "Projects & Community", icon: Boxes },
+  { id: "ai", label: "AI Models", icon: Bot },
+  { id: "social", label: "Social & Videos", icon: Film },
+  { id: "footer", label: "Footer & Legal", icon: MessageSquare },
+];
+
+function useAdminAction() {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const run = useCallback(async (key: string, fn: () => Promise<void>) => {
+    setBusy(key);
+    setError(null);
+    try {
+      await fn();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : err instanceof Error ? err.message : "Action failed");
+    } finally {
+      setBusy(null);
+    }
+  }, []);
+  return { busy, error, setError, run };
+}
+
+/** Full-control administrator panel. All routes are RBAC-enforced server-side. */
+export default function AdminPanel() {
+  const { isAdmin, username } = useOutletContext<AuthContext>();
+  const [tab, setTab] = useState<AdminTab>("overview");
+  const alertState = useSystemAlerts(Boolean(isAdmin));
+
+  if (!isAdmin) {
+    return (
+      <div className="graph-paper min-h-dvh">
+        <Navbar />
+        <main className="mx-auto max-w-lg px-4 py-20 text-center">
+          <div className="studio-card p-10">
+            <span className="inline-flex size-12 items-center justify-center rounded-xl bg-danger/10 text-danger">
+              <ShieldCheck className="size-6" aria-hidden="true" />
+            </span>
+            <h1 className="heading-tight mt-4 text-2xl font-semibold text-ink">Administrator access required</h1>
+            <p className="mt-2 text-sm leading-6 text-ink-muted">
+              This area is restricted to verified administrators. If you believe you should have access, ask an administrator to add your username or email to the directory.
+            </p>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  return (
+    <div className="graph-paper min-h-dvh">
+      <Navbar />
+      <main className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <p className="micro-label text-brand">Admin Panel</p>
+            <h1 className="heading-tight mt-2 text-3xl font-semibold text-ink">Full-control console</h1>
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-ink-muted">
+              Signed in as <span className="font-semibold text-ink">{username}</span>. Manage every resource, with server-side RBAC enforcement on every action.
+            </p>
+          </div>
+          <Button
+            variant="outline"
+            size="md"
+            onClick={() => alertState.setDrawerOpen(true)}
+            leftIcon={<Bell className="size-4" aria-hidden="true" />}
+          >
+            Alerts
+            {alertState.unreadCount > 0 ? (
+              <span className="ml-1.5 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-danger px-1 text-[10px] font-bold text-white tabular-nums">
+                {alertState.unreadCount > 99 ? "99+" : alertState.unreadCount}
+              </span>
+            ) : null}
+          </Button>
+        </div>
+
+        <AlertsBanner alertState={alertState} onOpen={() => alertState.setDrawerOpen(true)} />
+
+        <div className="mt-7 flex flex-wrap items-center gap-1 rounded-xl border border-line bg-white p-1">
+          {TABS.map((entry) => {
+            const Icon = entry.icon;
+            const active = tab === entry.id;
+            return (
+              <button
+                key={entry.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setTab(entry.id)}
+                className={[
+                  "inline-flex h-9 items-center gap-2 rounded-lg px-3 text-sm font-medium studio-transition",
+                  active ? "bg-brand text-white shadow-sm" : "text-ink-muted hover:bg-workspace hover:text-ink",
+                ].join(" ")}
+              >
+                <Icon className="size-4" aria-hidden="true" />
+                {entry.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="mt-6">
+          {tab === "overview" ? (
+            <div className="space-y-6">
+              <OverviewTab />
+              <AdminsManager />
+              <UsersManager />
+            </div>
+          ) : null}
+          {tab === "projects" ? <ProjectsManager /> : null}
+          {tab === "ai" ? <AiModelsManager /> : null}
+          {tab === "social" ? (
+            <div className="space-y-6">
+              <PlatformsManager />
+              <ContentManager />
+            </div>
+          ) : null}
+          {tab === "footer" ? <FooterLegalManager /> : null}
+        </div>
+      </main>
+      <AlertsDrawer
+        open={alertState.drawerOpen}
+        onClose={() => alertState.setDrawerOpen(false)}
+        alertState={alertState}
+      />
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Overview                                                                  */
+/* -------------------------------------------------------------------------- */
+
+function OverviewTab() {
+  const [counts, setCounts] = useState<AdminCounts | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const { busy, run } = useAdminAction();
+  const [purged, setPurged] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await api.admin.overview();
+      setCounts(res.counts);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to load overview");
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const stats: Array<{ label: string; value: number }> = counts
+    ? [
+      { label: "Users", value: counts.users },
+      { label: "Projects", value: counts.projects },
+      { label: "Public renders", value: counts.publicProjects },
+      { label: "Social videos", value: counts.videos },
+      { label: "Scheduled posts", value: counts.scheduledPosts },
+      { label: "Social accounts", value: counts.socialAccounts },
+      { label: "Comment logs", value: counts.comments },
+      { label: "Admin entries", value: counts.adminEntries },
+    ]
+    : [];
+
+  return (
+    <div className="space-y-6">
+      {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {stats.length === 0 ? (
+          <div className="flex items-center gap-2 text-sm text-ink-muted"><Loader2 className="size-4 animate-spin" aria-hidden="true" /> Loading real counts…</div>
+        ) : (
+          stats.map((stat) => (
+            <div key={stat.label} className="studio-card p-5">
+              <p className="micro-label">{stat.label}</p>
+              <p className="heading-tight mt-1 text-3xl font-semibold tabular-nums text-ink">{stat.value}</p>
+            </div>
+          ))
+        )}
+      </div>
+      <section className="studio-card p-6">
+        <div className="flex items-center gap-3">
+          <span className="inline-flex size-10 items-center justify-center rounded-xl bg-brand-soft text-brand"><Database className="size-5" aria-hidden="true" /></span>
+          <div>
+            <p className="micro-label text-brand">Cache maintenance</p>
+            <h2 className="heading-tight text-lg font-semibold text-ink">Purge Redis cache namespaces</h2>
+          </div>
+        </div>
+        <div className="mt-4 flex flex-wrap gap-2">
+          {(["all", "gallery", "platforms", "ai"] as const).map((ns) => (
+            <Button key={ns} variant="outline" size="sm" disabled={busy === ns} onClick={() => void run(ns, async () => { const r = await api.admin.purgeCache(ns); setPurged(`Purged ${r.purged} key(s) from ${r.namespace}.`); await load(); })} leftIcon={busy === ns ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <RefreshCw className="size-4" aria-hidden="true" />}>
+              Purge {ns}
+            </Button>
+          ))}
+        </div>
+        {purged ? <p className="mt-3 inline-flex items-center gap-1.5 text-sm text-success"><CheckCircle2 className="size-4" aria-hidden="true" /> {purged}</p> : null}
+      </section>
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Admin directory                                                           */
+/* -------------------------------------------------------------------------- */
+
+function AdminsManager() {
+  const [admins, setAdmins] = useState<AdminEntry[]>([]);
+  const [identifier, setIdentifier] = useState("");
+  const { busy, error, run } = useAdminAction();
+
+  const load = useCallback(async () => {
+    const res = await api.admin.listAdmins();
+    setAdmins(res.admins);
+  }, []);
+  useEffect(() => { void load().catch(() => undefined); }, [load]);
+
+  const add = (event: FormEvent) => {
+    event.preventDefault();
+    if (!identifier.trim()) return;
+    void run("add", async () => {
+      await api.admin.addAdmin(identifier.trim());
+      setIdentifier("");
+      await load();
+    });
+  };
+
+  return (
+    <div className="space-y-6">
+      <section className="studio-card p-6 sm:p-8">
+        <div className="flex items-center gap-3">
+          <span className="inline-flex size-10 items-center justify-center rounded-xl bg-brand-soft text-brand"><ShieldCheck className="size-5" aria-hidden="true" /></span>
+          <div>
+            <p className="micro-label text-brand">Administrator Directory</p>
+            <h2 className="heading-tight text-lg font-semibold text-ink">Add administrators</h2>
+          </div>
+        </div>
+        <p className="mt-3 max-w-2xl text-sm leading-6 text-ink-muted">Add usernames, emails, or user IDs to grant full admin access. Changes persist in the database and invalidate cached settings.</p>
+        <form onSubmit={add} className="mt-4 flex flex-col gap-2 sm:flex-row">
+          <input value={identifier} onChange={(e) => setIdentifier(e.target.value)} className="studio-input flex-1" placeholder="username, email or user ID" aria-label="Admin identifier" />
+          <Button type="submit" variant="primary" size="md" disabled={busy === "add" || !identifier.trim()} leftIcon={<Plus className="size-4" aria-hidden="true" />}>Add admin</Button>
+        </form>
+      </section>
+      {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
+      <section className="studio-card p-6 sm:p-8">
+        <h2 className="heading-tight text-lg font-semibold text-ink">Current administrators</h2>
+        <div className="studio-divider my-5" />
+        {admins.length === 0 ? (
+          <p className="text-sm text-ink-muted">No extra admin entries yet.</p>
+        ) : (
+          <div className="space-y-3">
+            {admins.map((admin) => (
+              <div key={admin.id} className="flex items-center justify-between gap-3 rounded-xl border border-line bg-workspace p-4">
+                <div>
+                  <p className="text-sm font-semibold text-ink">{admin.identifier}</p>
+                  <p className="text-xs text-ink-muted">{admin.isRoot ? "Root administrator" : "Granted admin"}</p>
+                </div>
+                <Button variant="outline" size="sm" disabled={admin.isRoot || busy === admin.id} onClick={() => void run(admin.id, async () => { await api.admin.removeAdmin(admin.id); await load(); })} leftIcon={<Trash2 className="size-4" aria-hidden="true" />}>Remove</Button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Projects manager                                                          */
+/* -------------------------------------------------------------------------- */
+
+function ProjectsManager() {
+  const [projects, setProjects] = useState<AdminProject[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState("");
+  const { busy, error, run } = useAdminAction();
+
+  const load = useCallback(async (p = page, s = search) => {
+    const res = await api.admin.listProjects(p, s);
+    setProjects((res as { projects: AdminProject[] }).projects);
+    setTotal(res.total);
+  }, [page, search]);
+
+  useEffect(() => { void load().catch(() => undefined); }, [load]);
+
+  const toggle = (project: AdminProject, changes: Partial<Pick<AdminProject, "isPublic" | "isFeatured">>) =>
+    void run(project.id, async () => { await api.admin.updateProject(project.id, changes); await load(); });
+
+  const remove = (project: AdminProject) => {
+    if (!window.confirm(`Permanently delete "${project.name}" and its cloud files? This cannot be undone.`)) return;
+    void run(project.id, async () => { await api.admin.deleteProject(project.id); await load(); });
+  };
+
+  return (
+    <section className="studio-card p-6 sm:p-8">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="micro-label text-brand">Community Renders Manager</p>
+          <h2 className="heading-tight mt-1 text-lg font-semibold text-ink">Projects ({total})</h2>
+        </div>
+        <form onSubmit={(e) => { e.preventDefault(); setPage(1); void load(1, search); }} className="flex gap-2">
+          <input value={search} onChange={(e) => setSearch(e.target.value)} className="studio-input h-10 w-56" placeholder="Search projects…" aria-label="Search projects" />
+          <Button type="submit" variant="outline" size="md">Search</Button>
+        </form>
+      </div>
+      <div className="studio-divider my-5" />
+      {error ? <p role="alert" className="mb-3 text-sm text-danger">{error}</p> : null}
+      {projects.length === 0 ? (
+        <p className="text-sm text-ink-muted">No projects found.</p>
+      ) : (
+        <div className="space-y-3">
+          {projects.map((project) => (
+            <article key={project.id} className="flex flex-col gap-3 rounded-xl border border-line bg-workspace p-4 lg:flex-row lg:items-center lg:justify-between">
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="size-12 shrink-0 overflow-hidden rounded-lg border border-line bg-white">
+                  {project.renderedImage || project.sourceImageUrl ? (
+                    <img src={(project.renderedImage ?? project.sourceImageUrl) as string} alt="2D floor plan converted to 3D render" className="h-full w-full object-cover" />
+                  ) : null}
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-ink">{project.name}</p>
+                  <p className="truncate text-xs text-ink-muted">{project.user?.name ?? "Unknown"} · {project.style} · {new Date(project.createdAt).toLocaleDateString()}</p>
+                  <div className="mt-1 flex gap-1.5">
+                    <span className={`status-pill ${project.isPublic ? "status-pill--public" : "status-pill--private"}`}>{project.isPublic ? "Public" : "Private"}</span>
+                    {project.isFeatured ? <span className="status-pill border-transparent bg-brand text-white">Featured</span> : null}
+                  </div>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" size="sm" disabled={busy === project.id} onClick={() => toggle(project, { isPublic: !project.isPublic })}>{project.isPublic ? "Make Private" : "Make Public"}</Button>
+                <Button variant="outline" size="sm" disabled={busy === project.id || !project.isPublic} onClick={() => toggle(project, { isFeatured: !project.isFeatured })}>{project.isFeatured ? "Unfeature" : "Feature"}</Button>
+                <Button variant="danger" size="sm" disabled={busy === project.id} onClick={() => remove(project)} leftIcon={<Trash2 className="size-4" aria-hidden="true" />}>Delete</Button>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+      {total > 20 ? (
+        <div className="mt-4 flex items-center justify-between text-sm text-ink-muted">
+          <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => { const p = page - 1; setPage(p); void load(p, search); }}>Previous</Button>
+          <span>Page {page} of {Math.ceil(total / 20)}</span>
+          <Button variant="outline" size="sm" disabled={page >= Math.ceil(total / 20)} onClick={() => { const p = page + 1; setPage(p); void load(p, search); }}>Next</Button>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  AI models & prompt presets                                                */
+/* -------------------------------------------------------------------------- */
+
+const EMPTY_MODEL_FORM = {
+  name: "",
+  provider: "custom",
+  model: "",
+  type: "RENDER" as "RENDER" | "VIDEO" | "TEXT",
+  endpointUrl: "",
+  apiKey: "",
+  prompt: "Convert the 2D floor plan into a photorealistic top-down 3D architectural render with realistic furniture and studio lighting.",
+  style: "*",
+  priority: "10",
+  dailyLimit: "100",
+  isDefault: false,
+};
+
+function AiModelsManager() {
+  const [presets, setPresets] = useState<AiPreset[]>([]);
+  const [form, setForm] = useState<typeof EMPTY_MODEL_FORM>(EMPTY_MODEL_FORM);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const { busy, error, run } = useAdminAction();
+
+  const load = useCallback(async () => { setPresets((await api.admin.listPresets()).presets); }, []);
+  useEffect(() => { void load().catch(() => undefined); }, [load]);
+
+  const save = (event: FormEvent) => {
+    event.preventDefault();
+    void run("save", async () => {
+      const payload = {
+        name: form.name.trim(),
+        provider: form.provider.trim() || "custom",
+        model: form.model.trim(),
+        type: form.type,
+        prompt: form.prompt.trim() || "Render the 2D floor plan as a photorealistic top-down 3D render.",
+        style: form.style.trim() || "*",
+        endpointUrl: form.endpointUrl.trim() || undefined,
+        apiKey: form.apiKey.trim() || undefined,
+        priority: Math.max(1, Math.min(999, Math.round(Number(form.priority) || 10))),
+        dailyLimit: Math.max(0, Math.min(100000, Math.round(Number(form.dailyLimit) || 0))),
+        isDefault: form.isDefault,
+      };
+      if (editingId) await api.admin.updatePreset(editingId, payload);
+      else await api.admin.createPreset(payload);
+      setForm(EMPTY_MODEL_FORM);
+      setEditingId(null);
+      await load();
+    });
+  };
+
+  const startEdit = (preset: AiPreset) => {
+    setEditingId(preset.id);
+    setForm({
+      name: preset.name,
+      provider: preset.provider,
+      model: preset.model,
+      type: (preset.type ?? "RENDER") as "RENDER" | "VIDEO" | "TEXT",
+      endpointUrl: preset.endpointUrl ?? "",
+      apiKey: "",
+      prompt: preset.prompt ?? EMPTY_MODEL_FORM.prompt,
+      style: preset.style,
+      priority: String(preset.priority ?? 10),
+      dailyLimit: String(preset.dailyLimit ?? 100),
+      isDefault: preset.isDefault,
+    });
+  };
+
+  const resetDailyQuotas = () => {
+    void run("reset", async () => {
+      await api.admin.resetModelQuotas();
+      await load();
+    });
+  };
+
+  const renderGroup = (type: "RENDER" | "VIDEO" | "TEXT", heading: string) => {
+    const list = presets.filter((preset) => (preset.type ?? "RENDER") === type);
+    return (
+      <div>
+        <h3 className="micro-label text-ink">{heading} ({list.length})</h3>
+        {list.length === 0 ? (
+          <p className="mt-2 text-sm text-ink-muted">None yet.</p>
+        ) : (
+          <div className="mt-3 space-y-3">
+            {list.map((preset) => (
+              <article key={preset.id} className="rounded-xl border border-line bg-workspace p-4">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-ink">
+                      {preset.name}{" "}
+                      <span className="font-normal text-ink-muted">· {preset.model}</span>
+                      {preset.isBuiltIn ? <span className="ml-2 status-pill status-pill--neutral">Pre-loaded</span> : null}
+                      {preset.isDefault ? <span className="ml-2 status-pill status-pill--public">Default</span> : null}
+                      {!preset.isActive ? <span className="ml-2 status-pill status-pill--private">Inactive</span> : null}
+                      {preset.status === "rate_limited" ? <span className="ml-2 status-pill status-pill--danger">Rate limited</span> : null}
+                    </p>
+                    <p className="mt-1 text-xs text-ink-muted">
+                      Provider: {preset.provider}
+                      {preset.endpointUrl ? ` · ${preset.endpointUrl}` : ""}
+                      {preset.hasApiKey ? " · API key set" : ""}
+                    </p>
+                    <p className="mt-1 text-xs text-ink-muted">
+                      Quota: {preset.requestsToday} / {preset.dailyLimit === 0 ? "∞" : preset.dailyLimit} today · priority {preset.priority}
+                    </p>
+                    {preset.prompt ? <p className="mt-1 line-clamp-2 text-xs text-ink-faint">{preset.prompt}</p> : null}
+                  </div>
+                  <div className="flex shrink-0 flex-wrap gap-2">
+                    <Button variant="outline" size="sm" onClick={() => startEdit(preset)}>Edit</Button>
+                    <Button variant="outline" size="sm" disabled={busy === preset.id} onClick={() => void run(preset.id, async () => { await api.admin.updatePreset(preset.id, { isActive: !preset.isActive }); await load(); })}>{preset.isActive ? "Deactivate" : "Activate"}</Button>
+                    <Button variant="danger" size="sm" disabled={busy === preset.id} onClick={() => { if (window.confirm("Delete this model?")) void run(preset.id, async () => { await api.admin.deletePreset(preset.id); await load(); }); }} leftIcon={<Trash2 className="size-4" aria-hidden="true" />}>Delete</Button>
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div className="space-y-6">
+      <section className="studio-card p-6 sm:p-8">
+        <div className="flex items-center gap-3">
+          <span className="inline-flex size-10 items-center justify-center rounded-xl bg-brand-soft text-brand"><Bot className="size-5" aria-hidden="true" /></span>
+          <div>
+            <p className="micro-label text-brand">AI Render &amp; Video Models</p>
+            <h2 className="heading-tight text-lg font-semibold text-ink">Pre-loaded models</h2>
+          </div>
+        </div>
+        <p className="mt-3 max-w-2xl text-sm leading-6 text-ink-muted">
+          Working models out of the box for 3D render and video generation. Add your own below.
+        </p>
+        <div className="mt-6 grid gap-6 lg:grid-cols-2">
+          {renderGroup("RENDER", "3D Render models")}
+          {renderGroup("VIDEO", "Video generation models")}
+          {renderGroup("TEXT", "Prompt & comment models")}
+        </div>
+        <div className="mt-5 flex flex-wrap items-center gap-3">
+          <Button variant="outline" size="sm" disabled={busy === "reset"} onClick={resetDailyQuotas} leftIcon={<RefreshCw className="size-4" aria-hidden="true" />}>
+            Reset daily quotas
+          </Button>
+          <span className="text-xs text-ink-muted">Models auto-reset every day at 00:00 UTC; the router fails over on 429.</span>
+        </div>
+      </section>
+
+      <section className="studio-card p-6 sm:p-8">
+        <h2 className="heading-tight text-lg font-semibold text-ink">{editingId ? "Edit AI model" : "+ Add My Own AI Model"}</h2>
+        <form onSubmit={save} className="mt-5 grid gap-4 lg:grid-cols-2">
+          <div><label htmlFor="model-name" className="micro-label block">Model name</label><input id="model-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="studio-input mt-1.5" placeholder="My Render Model" required /></div>
+          <div><label htmlFor="model-type" className="micro-label block">Type</label><select id="model-type" value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value as "RENDER" | "VIDEO" | "TEXT" })} className="studio-input mt-1.5"><option value="RENDER">3D Render</option><option value="VIDEO">Video Generation</option><option value="TEXT">Prompt &amp; Comment (Text)</option></select></div>
+          <div><label htmlFor="model-provider" className="micro-label block">Provider</label><input id="model-provider" value={form.provider} onChange={(e) => setForm({ ...form, provider: e.target.value })} className="studio-input mt-1.5" placeholder="gemini / openai / custom" /></div>
+          <div><label htmlFor="model-id" className="micro-label block">Model identifier</label><input id="model-id" value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} className="studio-input mt-1.5" placeholder="gemini-2.5-flash-image-preview" required /></div>
+          <div className="lg:col-span-2"><label htmlFor="model-endpoint" className="micro-label block">Provider / Endpoint URL</label><input id="model-endpoint" value={form.endpointUrl} onChange={(e) => setForm({ ...form, endpointUrl: e.target.value })} className="studio-input mt-1.5" placeholder="https://api.example.com/v1/generate" /></div>
+          <div><label htmlFor="model-key" className="micro-label block">API Key {editingId ? "(leave blank to keep)" : "(optional)"}</label><input id="model-key" type="password" value={form.apiKey} onChange={(e) => setForm({ ...form, apiKey: e.target.value })} className="studio-input mt-1.5" autoComplete="off" placeholder="sk-…" /></div>
+          <div><label htmlFor="model-style" className="micro-label block">Style (* = all)</label><input id="model-style" value={form.style} onChange={(e) => setForm({ ...form, style: e.target.value })} className="studio-input mt-1.5" /></div>
+          <div><label htmlFor="model-priority" className="micro-label block">Priority (1 = tried first)</label><input id="model-priority" type="number" min={1} max={999} value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })} className="studio-input mt-1.5 tabular-nums" /></div>
+          <div><label htmlFor="model-daily-limit" className="micro-label block">Daily quota limit (0 = unlimited)</label><input id="model-daily-limit" type="number" min={0} max={100000} value={form.dailyLimit} onChange={(e) => setForm({ ...form, dailyLimit: e.target.value })} className="studio-input mt-1.5 tabular-nums" /></div>
+          <div className="lg:col-span-2"><label htmlFor="model-prompt" className="micro-label block">Prompt / instruction</label><textarea id="model-prompt" value={form.prompt} onChange={(e) => setForm({ ...form, prompt: e.target.value })} rows={3} className="studio-input mt-1.5 font-mono text-xs" /></div>
+          <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" checked={form.isDefault} onChange={(e) => setForm({ ...form, isDefault: e.target.checked })} className="size-4 accent-brand" /> Mark as default</label>
+          <div className="flex gap-2 lg:col-span-2">
+            <Button type="submit" variant="primary" size="md" disabled={busy === "save"} leftIcon={<Save className="size-4" aria-hidden="true" />}>{editingId ? "Update model" : "Add model"}</Button>
+            {editingId ? <Button variant="outline" size="md" onClick={() => { setEditingId(null); setForm(EMPTY_MODEL_FORM); }}>Cancel</Button> : null}
+          </div>
+        </form>
+      </section>
+      {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Platforms manager                                                         */
+/* -------------------------------------------------------------------------- */
+
+function PlatformsManager() {
+  const [platforms, setPlatforms] = useState<AdminPlatform[]>([]);
+  const [draft, setDraft] = useState({ slug: "", name: "", brandColor: "#5B4FE9", connectionMode: "BEARER_TOKEN" as AdminPlatform["connectionMode"], publishEndpoint: "", commentEndpoint: "", webhookUrl: "" });
+  const { busy, error, run } = useAdminAction();
+
+  const load = useCallback(async () => { setPlatforms((await api.admin.listPlatforms()).platforms); }, []);
+  useEffect(() => { void load().catch(() => undefined); }, [load]);
+
+  const create = (event: FormEvent) => {
+    event.preventDefault();
+    void run("create", async () => {
+      await api.admin.createPlatform(draft);
+      setDraft({ slug: "", name: "", brandColor: "#5B4FE9", connectionMode: "BEARER_TOKEN", publishEndpoint: "", commentEndpoint: "", webhookUrl: "" });
+      await load();
+    });
+  };
+
+  return (
+    <div className="space-y-6">
+      <section className="studio-card p-6 sm:p-8">
+        <p className="micro-label text-brand">Social Platforms Manager</p>
+        <h2 className="heading-tight mt-1 text-lg font-semibold text-ink">Add a custom platform</h2>
+        <form onSubmit={create} className="mt-5 grid gap-4 lg:grid-cols-2">
+          <div><label htmlFor="plat-slug" className="micro-label block">Slug (e.g. LINKEDIN)</label><input id="plat-slug" value={draft.slug} onChange={(e) => setDraft({ ...draft, slug: e.target.value })} className="studio-input mt-1.5" required /></div>
+          <div><label htmlFor="plat-name" className="micro-label block">Name</label><input id="plat-name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} className="studio-input mt-1.5" required /></div>
+          <div><label htmlFor="plat-mode" className="micro-label block">Connection mode</label><select id="plat-mode" value={draft.connectionMode} onChange={(e) => setDraft({ ...draft, connectionMode: e.target.value as AdminPlatform["connectionMode"] })} className="studio-input mt-1.5"><option value="BEARER_TOKEN">Bearer token + endpoints</option><option value="WEBHOOK">Webhook URL</option><option value="OAUTH">OAuth 2.0</option></select></div>
+          <div><label htmlFor="plat-color" className="micro-label block">Brand color</label><input id="plat-color" value={draft.brandColor} onChange={(e) => setDraft({ ...draft, brandColor: e.target.value })} className="studio-input mt-1.5" /></div>
+          <div><label htmlFor="plat-pub" className="micro-label block">Publish endpoint</label><input id="plat-pub" value={draft.publishEndpoint} onChange={(e) => setDraft({ ...draft, publishEndpoint: e.target.value })} className="studio-input mt-1.5" placeholder="https://api.example.com/publish" /></div>
+          <div><label htmlFor="plat-comment" className="micro-label block">Comment endpoint</label><input id="plat-comment" value={draft.commentEndpoint} onChange={(e) => setDraft({ ...draft, commentEndpoint: e.target.value })} className="studio-input mt-1.5" placeholder="https://api.example.com/comments" /></div>
+          <div className="lg:col-span-2"><label htmlFor="plat-hook" className="micro-label block">Webhook URL</label><input id="plat-hook" value={draft.webhookUrl} onChange={(e) => setDraft({ ...draft, webhookUrl: e.target.value })} className="studio-input mt-1.5" placeholder="https://hooks.make.com/..." /></div>
+          <div className="lg:col-span-2"><Button type="submit" variant="primary" size="md" disabled={busy === "create"} leftIcon={<Plus className="size-4" aria-hidden="true" />}>Add platform</Button></div>
+        </form>
+      </section>
+      {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
+      <section className="studio-card p-6 sm:p-8">
+        <h2 className="heading-tight text-lg font-semibold text-ink">Platforms ({platforms.length})</h2>
+        <div className="studio-divider my-5" />
+        <div className="space-y-3">
+          {platforms.map((platform) => (
+            <div key={platform.id} className="flex items-center justify-between gap-3 rounded-xl border border-line bg-workspace p-4">
+              <div className="flex items-center gap-3">
+                <span className="inline-flex size-9 items-center justify-center rounded-lg text-white" style={{ backgroundColor: platform.brandColor }}><Film className="size-4" aria-hidden="true" /></span>
+                <div>
+                  <p className="text-sm font-semibold text-ink">{platform.name} <span className="font-normal text-ink-muted">· {platform.slug}</span></p>
+                  <p className="text-xs text-ink-muted">{platform.isBuiltIn ? "Built-in" : "Custom"} · {platform.connectionMode} · {platform.enabled ? "Enabled" : "Disabled"}</p>
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <Button variant="outline" size="sm" disabled={busy === platform.id} onClick={() => void run(platform.id, async () => { await api.admin.updatePlatform(platform.id, { enabled: !platform.enabled }); await load(); })}>{platform.enabled ? "Pause" : "Enable"}</Button>
+                {!platform.isBuiltIn ? <Button variant="danger" size="sm" disabled={busy === platform.id} onClick={() => { if (window.confirm(`Delete platform "${platform.name}"?`)) void run(platform.id, async () => { await api.admin.deletePlatform(platform.id); await load(); }); }} leftIcon={<Trash2 className="size-4" aria-hidden="true" />}>Delete</Button> : null}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Content manager (videos, posts, comments)                                 */
+/* -------------------------------------------------------------------------- */
+
+function ContentManager() {
+  const [videos, setVideos] = useState<AdminVideo[]>([]);
+  const [posts, setPosts] = useState<AdminPost[]>([]);
+  const [comments, setComments] = useState<AdminComment[]>([]);
+  const [sub, setSub] = useState<"videos" | "posts" | "comments">("videos");
+  const { busy, error, run } = useAdminAction();
+
+  const load = useCallback(async () => {
+    const [v, p, c] = await Promise.all([api.admin.listVideos(), api.admin.listPosts(), api.admin.listComments()]);
+    setVideos((v as { videos: AdminVideo[] }).videos);
+    setPosts((p as { posts: AdminPost[] }).posts);
+    setComments((c as { comments: AdminComment[] }).comments);
+  }, []);
+  useEffect(() => { void load().catch(() => undefined); }, [load]);
+
+  return (
+    <section className="studio-card p-6 sm:p-8">
+      <p className="micro-label text-brand">Social Content Manager</p>
+      <div className="mt-3 flex gap-1 rounded-lg border border-line bg-workspace p-1 w-fit">
+        {(["videos", "posts", "comments"] as const).map((id) => (
+          <button key={id} type="button" onClick={() => setSub(id)} className={["h-8 rounded-md px-3 text-xs font-semibold capitalize studio-transition", sub === id ? "bg-white text-ink shadow-sm" : "text-ink-muted"].join(" ")}>{id}</button>
+        ))}
+      </div>
+      <div className="studio-divider my-5" />
+      {error ? <p role="alert" className="mb-3 text-sm text-danger">{error}</p> : null}
+      {sub === "videos" ? (
+        videos.length === 0 ? <p className="text-sm text-ink-muted">No videos.</p> : <div className="space-y-2">{videos.map((v) => (
+          <div key={v.id} className="flex items-center justify-between gap-3 rounded-xl border border-line bg-workspace p-3">
+            <div className="min-w-0"><p className="truncate text-sm font-semibold text-ink">{v.title}</p><p className="text-xs text-ink-muted">{v.status} · {v.user?.email ?? "unknown"}</p></div>
+            <div className="flex gap-2">{v.videoUrl ? <a href={v.videoUrl} target="_blank" rel="noreferrer" className="text-xs font-medium text-brand self-center">Open</a> : null}<Button variant="danger" size="sm" disabled={busy === v.id} onClick={() => { if (window.confirm("Delete this video and its file?")) void run(v.id, async () => { await api.admin.deleteVideo(v.id); await load(); }); }} leftIcon={<Trash2 className="size-4" aria-hidden="true" />}>Delete</Button></div>
+          </div>
+        ))}</div>
+      ) : null}
+      {sub === "posts" ? (
+        posts.length === 0 ? <p className="text-sm text-ink-muted">No posts.</p> : <div className="space-y-2">{posts.map((p) => (
+          <div key={p.id} className="flex items-center justify-between gap-3 rounded-xl border border-line bg-workspace p-3">
+            <div className="min-w-0"><p className="truncate text-sm font-semibold text-ink">{p.platform} · {p.status}</p><p className="truncate text-xs text-ink-muted">{p.caption}</p></div>
+            <div className="flex gap-2">
+              {p.status === "QUEUED" || p.status === "PENDING_APPROVAL" ? <Button variant="outline" size="sm" disabled={busy === p.id} onClick={() => void run(p.id, async () => { await api.admin.updatePost(p.id, "CANCELLED"); await load(); })}>Pause</Button> : null}
+              <Button variant="danger" size="sm" disabled={busy === p.id} onClick={() => { if (window.confirm("Delete this scheduled post?")) void run(p.id, async () => { await api.admin.deletePost(p.id); await load(); }); }} leftIcon={<Trash2 className="size-4" aria-hidden="true" />}>Delete</Button>
+            </div>
+          </div>
+        ))}</div>
+      ) : null}
+      {sub === "comments" ? (
+        comments.length === 0 ? <p className="text-sm text-ink-muted">No comments.</p> : <div className="space-y-2">{comments.map((c) => (
+          <div key={c.id} className="flex items-center justify-between gap-3 rounded-xl border border-line bg-workspace p-3">
+            <div className="min-w-0"><p className="truncate text-sm font-semibold text-ink">{c.authorName ?? "Viewer"} · {c.classification ?? "OTHER"}</p><p className="truncate text-xs text-ink-muted">{c.text}</p></div>
+            <Button variant="danger" size="sm" disabled={busy === c.id} onClick={() => { if (window.confirm("Delete this comment log?")) void run(c.id, async () => { await api.admin.deleteComment(c.id); await load(); }); }} leftIcon={<Trash2 className="size-4" aria-hidden="true" />}>Delete</Button>
+          </div>
+        ))}</div>
+      ) : null}
+    </section>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Users & data governance                                                   */
+/* -------------------------------------------------------------------------- */
+
+function UsersManager() {
+  const [users, setUsers] = useState<AdminUser[]>([]);
+  const [search, setSearch] = useState("");
+  const { busy, error, run } = useAdminAction();
+
+  const load = useCallback(async (s = search) => { const res = await api.admin.listUsers(1, s); setUsers((res as { users: AdminUser[] }).users); }, [search]);
+  useEffect(() => { void load().catch(() => undefined); }, [load]);
+
+  return (
+    <section className="studio-card p-6 sm:p-8">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="micro-label text-brand">Users &amp; Data Governance</p>
+          <h2 className="heading-tight mt-1 text-lg font-semibold text-ink">Registered accounts ({users.length})</h2>
+        </div>
+        <form onSubmit={(e) => { e.preventDefault(); void load(search); }} className="flex gap-2">
+          <input value={search} onChange={(e) => setSearch(e.target.value)} className="studio-input h-10 w-56" placeholder="Search users…" aria-label="Search users" />
+          <Button type="submit" variant="outline" size="md">Search</Button>
+        </form>
+      </div>
+      <div className="studio-divider my-5" />
+      {error ? <p role="alert" className="mb-3 text-sm text-danger">{error}</p> : null}
+      {users.length === 0 ? <p className="text-sm text-ink-muted">No registered accounts yet.</p> : (
+        <div className="space-y-3">
+          {users.map((u) => (
+            <article key={u.id} className="flex flex-col gap-3 rounded-xl border border-line bg-workspace p-4 lg:flex-row lg:items-center lg:justify-between">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-ink">{u.name} <span className="font-normal text-ink-muted">@{u.username}</span></p>
+                <p className="truncate text-xs text-ink-muted">{u.email} · {u.role} · {u.status} · {u._count?.projects ?? 0} project(s)</p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" size="sm" disabled={busy === u.id} onClick={() => void run(u.id, async () => { await api.admin.updateUser(u.id, { status: u.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE" }); await load(); })}>{u.status === "ACTIVE" ? "Suspend" : "Unsuspend"}</Button>
+                <Button variant="outline" size="sm" disabled={busy === u.id} onClick={() => void run(u.id, async () => { await api.admin.updateUser(u.id, { role: u.role === "ADMIN" ? "USER" : "ADMIN" }); await load(); })}>{u.role === "ADMIN" ? "Demote" : "Make Admin"}</Button>
+                <Button variant="danger" size="sm" disabled={busy === u.id} onClick={() => { if (window.confirm(`Permanently delete ${u.email} and all their data and files?`)) void run(u.id, async () => { await api.admin.deleteUser(u.id); await load(); }); }} leftIcon={<Trash2 className="size-4" aria-hidden="true" />}>Delete data</Button>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Footer & Legal manager (brand, business details, links, legal policies)   */
+/* -------------------------------------------------------------------------- */
+
+function FooterLegalManager() {
+  const [settings, setSettings] = useState<ApiSiteSettings | null>(null);
+  const [links, setLinks] = useState<ApiFooterLink[]>([]);
+  const [policies, setPolicies] = useState<ApiLegalPolicies>({});
+  const [isSaving, setIsSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    const res = await api.admin.getSiteSettings();
+    setSettings(res.settings);
+    setLinks(res.settings.footerLinks);
+    setPolicies(res.settings.legalPolicies ?? {});
+  }, []);
+
+  useEffect(() => {
+    void load().catch((err) => setError(err instanceof Error ? err.message : "Unable to load site settings"));
+  }, [load]);
+
+  if (!settings) {
+    return (
+      <div className="flex items-center gap-2 text-sm text-ink-muted">
+        <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+        Loading footer settings…
+      </div>
+    );
+  }
+
+  const update = (patch: Partial<ApiSiteSettings>) => setSettings({ ...settings, ...patch });
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    setIsSaving(true);
+    setError(null);
+    setSaved(false);
+    try {
+      const res = await api.admin.saveSiteSettings({
+        brandTitle: settings.brandTitle,
+        tagline: settings.tagline,
+        businessName: settings.businessName,
+        address: settings.address,
+        registrationId: settings.registrationId,
+        supportEmail: settings.supportEmail,
+        copyrightLine: settings.copyrightLine,
+        adminAlertEmail: settings.adminAlertEmail ?? "",
+        footerLinks: links,
+        legalPolicies: policies,
+      });
+      setSettings(res.settings);
+      setLinks(res.settings.footerLinks);
+      setPolicies(res.settings.legalPolicies ?? {});
+      setSaved(true);
+      // Push the new settings to any visible footer immediately.
+      window.dispatchEvent(new CustomEvent("roomify:site-settings", { detail: res.settings }));
+      try {
+        window.localStorage.setItem("roomify_site_settings_v1", JSON.stringify(res.settings));
+      } catch {
+        // ignore storage failures
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to save settings");
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const updateLink = (index: number, patch: Partial<ApiFooterLink>) => {
+    setLinks((current) => current.map((link, i) => (i === index ? { ...link, ...patch } : link)));
+  };
+
+  return (
+    <form onSubmit={save} className="space-y-6">
+      <section className="studio-card p-6 sm:p-8">
+        <p className="micro-label text-brand">Footer &amp; Site Settings</p>
+        <h2 className="heading-tight mt-1 text-lg font-semibold text-ink">Brand &amp; business details</h2>
+        <div className="mt-5 grid gap-4 lg:grid-cols-2">
+          <div>
+            <label htmlFor="site-brand-title" className="micro-label block">Brand title</label>
+            <input id="site-brand-title" value={settings.brandTitle} onChange={(e) => update({ brandTitle: e.target.value })} className="studio-input mt-1.5" required />
+          </div>
+          <div>
+            <label htmlFor="site-business-name" className="micro-label block">Registered business name</label>
+            <input id="site-business-name" value={settings.businessName} onChange={(e) => update({ businessName: e.target.value })} className="studio-input mt-1.5" required />
+          </div>
+          <div className="lg:col-span-2">
+            <label htmlFor="site-tagline" className="micro-label block">Tagline / description</label>
+            <textarea id="site-tagline" value={settings.tagline} onChange={(e) => update({ tagline: e.target.value })} rows={2} className="studio-input mt-1.5" />
+          </div>
+          <div>
+            <label htmlFor="site-address" className="micro-label block">Physical address</label>
+            <input id="site-address" value={settings.address} onChange={(e) => update({ address: e.target.value })} className="studio-input mt-1.5" placeholder="221B Baker Street, London" />
+          </div>
+          <div>
+            <label htmlFor="site-registration" className="micro-label block">Registration / Tax ID</label>
+            <input id="site-registration" value={settings.registrationId} onChange={(e) => update({ registrationId: e.target.value })} className="studio-input mt-1.5" placeholder="VAT / company number" />
+          </div>
+          <div>
+            <label htmlFor="site-support-email" className="micro-label block">Support email</label>
+            <input id="site-support-email" type="email" value={settings.supportEmail} onChange={(e) => update({ supportEmail: e.target.value })} className="studio-input mt-1.5" required />
+          </div>
+          <div>
+            <label htmlFor="site-copyright" className="micro-label block">Copyright line (use {"{year}"})</label>
+            <input id="site-copyright" value={settings.copyrightLine} onChange={(e) => update({ copyrightLine: e.target.value })} className="studio-input mt-1.5" placeholder="© {year} Roomify Studio. All rights reserved." />
+          </div>
+          <div className="lg:col-span-2">
+            <label htmlFor="site-admin-alert-email" className="micro-label block">Admin Alert Email</label>
+            <input
+              id="site-admin-alert-email"
+              type="email"
+              value={settings.adminAlertEmail ?? ""}
+              onChange={(e) => update({ adminAlertEmail: e.target.value })}
+              className="studio-input mt-1.5"
+              placeholder="alerts@yourdomain.com"
+            />
+            <p className="mt-1.5 text-xs leading-5 text-ink-muted">
+              Receives an email whenever every AI model hits its daily limit, when Manual mode is switched on, or when a platform token expires. Leave blank to use <code className="rounded bg-workspace px-1 text-[11px]">ADMIN_ALERT_EMAIL</code> from <code className="rounded bg-workspace px-1 text-[11px]">.env</code>.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section className="studio-card p-6 sm:p-8">
+        <h2 className="heading-tight text-lg font-semibold text-ink">Footer links</h2>
+        <div className="studio-divider my-5" />
+        <div className="space-y-3">
+          {links.map((link, index) => (
+            <div key={index} className="flex flex-col gap-2 rounded-xl border border-line bg-workspace p-3 sm:flex-row sm:items-center">
+              <input value={link.label} onChange={(e) => updateLink(index, { label: e.target.value })} className="studio-input sm:w-48" placeholder="Label" aria-label={`Link ${index + 1} label`} />
+              <input value={link.href} onChange={(e) => updateLink(index, { href: e.target.value })} className="studio-input flex-1" placeholder="/community or https://…" aria-label={`Link ${index + 1} URL`} />
+              <Button variant="outline" size="sm" onClick={() => setLinks((current) => current.filter((_, i) => i !== index))} leftIcon={<Trash2 className="size-4" aria-hidden="true" />}>Remove</Button>
+            </div>
+          ))}
+        </div>
+        <Button variant="outline" size="sm" className="mt-4" onClick={() => setLinks((current) => [...current, { label: "", href: "" }])} leftIcon={<Plus className="size-4" aria-hidden="true" />}>Add link</Button>
+      </section>
+
+      <section className="studio-card p-6 sm:p-8">
+        <h2 className="heading-tight text-lg font-semibold text-ink">Legal policies</h2>
+        <p className="mt-2 text-sm leading-6 text-ink-muted">Optional short overrides shown at the top of each legal page. Leave blank to keep the built-in policy.</p>
+        <div className="studio-divider my-5" />
+        <div className="grid gap-5 lg:grid-cols-2">
+          {([
+            { key: "privacy", label: "Privacy Policy" },
+            { key: "terms", label: "Terms of Service" },
+            { key: "refund", label: "Refund & Cancellation" },
+            { key: "cookies", label: "Cookie Policy" },
+          ] as const).map((entry) => (
+            <div key={entry.key}>
+              <label htmlFor={`policy-${entry.key}`} className="micro-label block">{entry.label}</label>
+              <textarea
+                id={`policy-${entry.key}`}
+                value={policies[entry.key] ?? ""}
+                onChange={(e) => setPolicies({ ...policies, [entry.key]: e.target.value })}
+                rows={4}
+                className="studio-input mt-1.5 text-xs leading-5"
+                placeholder={`Override text for ${entry.label}…`}
+              />
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
+
+      <div className="flex items-center gap-3">
+        <Button type="submit" variant="primary" size="md" disabled={isSaving} leftIcon={isSaving ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Save className="size-4" aria-hidden="true" />}>
+          {isSaving ? "Saving…" : "Save footer settings"}
+        </Button>
+        {saved ? <span className="inline-flex items-center gap-1.5 text-sm text-success"><CheckCircle2 className="size-4" aria-hidden="true" /> Footer updated across the site</span> : null}
+      </div>
+    </form>
+  );
+}

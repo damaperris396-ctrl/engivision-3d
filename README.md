@@ -1,34 +1,74 @@
-# Engivision 3D
+# Roomify Studio 2.0
 
-Engivision is a lightweight, responsive engineering model viewer built with Three.js. It runs as a static site: no build step, server-side code, or package installation is required.
+AI-powered 2D-to-3D architectural visualization SaaS. Upload a floor plan and Roomify renders a
+photorealistic top-down 3D architectural visualization, with a before/after comparison slider, a
+community gallery, project history, and an automated AI social media video generation,
+scheduling, posting, and commenting pipeline.
+
+## Stack
+
+**Frontend**
+- React 19 + Vite 8 + TypeScript
+- React Router v7 (framework mode, `ssr: false`)
+- Tailwind CSS v4
+- Lucide React icons
+- `react-compare-slider`
+- `@heyputer/puter.js` for AI image generation (and legacy auth/storage fallback)
+
+**Backend (`server/`)**
+- Express 4 + Zod validation, JWT sessions in httpOnly cookies (`jose`)
+- Prisma 6 + PostgreSQL
+- BullMQ (Redis) background jobs with an in-process fallback for local dev
+- node-cron scheduler ticks (publish + comment polling)
+- ffmpeg 9:16 before/after video assembly
+- S3-compatible object storage (AWS S3 / Cloudflare R2 / MinIO) via SigV4
+- TikTok, Instagram Reels, YouTube Shorts, and X OAuth 2.0 + publishing + comments
+
+See [`server/README.md`](server/README.md) for the backend layout, API reference, and pipeline docs.
 
 ## Run locally
 
-Because the app uses JavaScript modules, serve the project directory over HTTP rather than opening `index.html` directly. For example:
-
 ```sh
-npx serve .
+# 1. Backend (single terminal — starts API on :3001 + the Vite frontend together)
+cp .env.example server/.env      # fill in DATABASE_URL, JWT_SECRET, etc.
+cd server && npm install && npx prisma migrate dev --name init && cd ..
+npm install                      # installs frontend deps + concurrently
+npm run dev:all                  # API :3001 + Vite :5173 (proxy /api → :3001)
 ```
 
-Then open the local URL printed by the server. The Three.js modules are loaded from jsDelivr and require an internet connection.
+The backend API listens on **http://localhost:3001**; `vite.config.ts` proxies `/api` to it.
+The dedicated worker is optional in dev (jobs run inline without Redis):
 
-## Viewer controls
+```sh
+npm run api:worker               # background worker
+```
 
-- Drag to orbit, scroll to zoom, and shift-drag to pan.
-- Use ISO, FRONT, TOP, and SIDE to smoothly change the camera view.
-- Select a precision housing, axial turbine, or drive gear in Scene inspector.
-- Toggle wireframe, the ground grid, and the PBR material display.
-- Adjust studio light intensity, light direction, and viewport background.
-- Use Reset View to return to the isometric camera.
-- Load `.glb`, `.gltf`, `.obj`, and `.stl` files with the model picker or by dropping them on the viewport. For `.gltf` or `.obj` files that reference sidecar buffers, materials, or textures, select/drop those files together with the model.
-- Separate mesh parts with Exploded view, and enable an X/Y/Z clipping plane to inspect a cross-section.
-- Turn on Measure and click two visible model points to read their distance and axis deltas. Click a mesh or a part-list entry to highlight it.
-- Read live triangle, vertex, and bounding-box dimensions in the viewport HUD.
+Environment variables are listed in [`.env.example`](.env.example).
 
-## Cloudflare Pages
+## Frontend scripts
 
-Create a Pages project with this directory as its source. Use the root directory (`/`) as the build output directory and leave the build command empty. The site consists of `index.html`, `style.css`, and `app.js`; the CDN import map loads the pinned Three.js release and OrbitControls.
+- `npm run dev:all` — start the backend API (:3001) **and** the Vite dev server together
+- `npm run dev` — start the Vite dev server only (proxies `/api` to :3001)
+- `npm run build` — build the client bundle (`build/client`)
+- `npm run preview` — serve the dev server on port 4173
+- `npm run typecheck` — generate route types and run `tsc --noEmit`
+- `npm run api:dev` / `api:worker` / `api:prisma:generate` / `api:prisma:migrate`
 
-## Browser requirements
+## Frontend routes
 
-A modern browser with WebGL 2 support and internet access is required. The Three.js loaders are loaded from the pinned jsDelivr release. Uploaded models are processed locally in the browser; external and missing sidecar asset references are not fetched. If WebGL is unavailable, the viewer shows a fallback message instead of a blank canvas.
+| Route | Purpose |
+| --- | --- |
+| `/` | Hero + Studio workspace (style/lighting config, drag-drop upload incl. PDF, gallery) |
+| `/community` | Public Community gallery with style tags + Remix Style |
+| `/projects` | My Projects history with Delete + confirmation modal |
+| `/visualizer/:id` | Before/After comparison slider, export, publish toggle, Regenerate, Generate Social Video, Delete |
+| `/social` | Social Automation: Accounts, Videos, Content Calendar, Comments, Settings |
+| `/admin` | Admin control panel (existing) |
+
+## Frontend configuration
+
+| Variable | Purpose |
+| --- | --- |
+| `VITE_API_URL` | Base URL of the Roomify API (default `/api`, proxied to `http://localhost:3001`). |
+| `VITE_ADMIN_USERNAMES` | Comma-separated Puter usernames granted admin access. |
+| `VITE_PUTER_WORKER_URL` | Deployed URL of `lib/puter.worker.js` (legacy Puter KV catalog). |
