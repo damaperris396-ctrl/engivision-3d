@@ -5,8 +5,8 @@ import { Bot, Mic, MicOff, Send, Sparkles, Volume2, VolumeX, X } from "lucide-re
 /**
  * Floating Voice & Text AI Site / Admin Assistant.
  *
- * A dependency-free helper that answers common questions about Roomify Studio
- * 2.0 and the Admin Panel, with:
+ * A dependency-free helper that answers common questions about Panda Draft
+ * Studio 2.0 and the Admin Panel, with:
  *  - typed chat,
  *  - microphone voice input via the browser `SpeechRecognition` API (when available),
  *  - voice read-aloud via `speechSynthesis`,
@@ -93,7 +93,7 @@ const KB: Array<{ keywords: string[]; reply: AssistantReply }> = [
   {
     keywords: ["admin", "panel", "tabs", "manage", "users", "project", "feature"],
     reply: {
-      text: "The Admin Panel has 5 tabs: Overview & Admins, Projects & Community, AI Models, Social & Videos, and Footer & Legal. Admins can add or remove unlimited admin usernames, search/feature/delete any project, manage models and platforms, and edit legal text. Every admin action is RBAC-checked server-side.",
+      text: "The Admin Panel has 7 tabs: Overview & Admins, Projects & Community, AI Models, Social & Videos, Payments & Plans, Security & Moderation, and Footer & Legal — plus the 3D Warehouse Manager. Signing in with the Super Admin account (damaperris396@gmail.com) unlocks /admin immediately. Every admin action is RBAC-checked server-side.",
       actions: [{ label: "Open Admin Panel", to: "/admin" }],
     },
   },
@@ -114,13 +114,13 @@ const KB: Array<{ keywords: string[]; reply: AssistantReply }> = [
   {
     keywords: ["cookie", "consent", "age", "18", "underage"],
     reply: {
-      text: "Roomify shows a cookie consent banner and age-gated registration confirmation (13+ or with parental consent). Your choice is remembered locally and nothing is shared with third parties.",
+      text: "Panda Draft shows a cookie consent banner and age-gated registration confirmation (13+ or with parental consent). Your choice is remembered locally and nothing is shared with third parties.",
     },
   },
 ];
 
 const FALLBACK: AssistantReply = {
-  text: "I can help with Roomify Studio 2.0! Ask me about Automatic vs. Manual mode, the Mechanic Lab, the House Walkthrough & AI Video Director, AI model failover, the Admin Panel, custom social platforms, alerts, or footer/legal settings.",
+  text: "I can help with Panda Draft Studio 2.0! Ask me about Automatic vs. Manual mode, the Mechanic Lab, the House Walkthrough & AI Video Director, the 3D Model Warehouse, AI model failover, the Admin Panel, custom social platforms, alerts, or footer/legal settings.",
   actions: [
     { label: "Studio Home", to: "/" },
     { label: "Mechanic Lab", to: "/mechanic" },
@@ -181,7 +181,7 @@ export default function SiteAssistant() {
     {
       id: "welcome",
       role: "assistant",
-      text: "Hi! I'm the Roomify Assistant. Ask me anything about the studio, 3D labs or the Admin Panel — type or use the microphone.",
+      text: "Hi! I'm the Panda Draft Assistant. Ask me anything about the studio, 3D labs, the Model Warehouse or the Admin Panel — type or use the microphone.",
       actions: [
         { label: "Mechanic Lab", to: "/mechanic" },
         { label: "House Studio", to: "/studio" },
@@ -283,7 +283,7 @@ export default function SiteAssistant() {
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        aria-label={open ? "Close assistant" : "Open Roomify Assistant"}
+        aria-label={open ? "Close assistant" : "Open Panda Draft Assistant"}
         aria-expanded={open}
         className="fixed bottom-5 right-5 z-40 inline-flex size-14 items-center justify-center rounded-full bg-brand text-white shadow-lg shadow-brand/30 studio-transition hover:bg-brand-hover"
       >
@@ -293,7 +293,7 @@ export default function SiteAssistant() {
       {open ? (
         <section
           role="dialog"
-          aria-label="Roomify Assistant"
+          aria-label="Panda Draft Assistant"
           className="fixed bottom-24 right-5 z-40 flex max-h-[560px] w-[min(380px,calc(100vw-2.5rem))] flex-col overflow-hidden rounded-2xl border border-line bg-white shadow-2xl"
         >
           <header className="flex items-center justify-between gap-2 border-b border-line bg-workspace px-4 py-3">
@@ -302,7 +302,7 @@ export default function SiteAssistant() {
                 <Bot className="size-4" aria-hidden="true" />
               </span>
               <div>
-                <p className="text-sm font-semibold text-ink">Roomify Assistant</p>
+                <p className="text-sm font-semibold text-ink">Panda Draft Assistant</p>
                 <p className="text-[11px] text-ink-muted">Site &amp; Admin helper</p>
               </div>
             </div>

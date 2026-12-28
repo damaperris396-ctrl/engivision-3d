@@ -62,7 +62,7 @@ function escapeDrawtext(text: string): string {
  */
 export async function assembleBeforeAfterVideo(input: AssembleVideoInput): Promise<Buffer> {
   const durationSec = input.durationSec ?? 15;
-  const dir = await mkdtemp(join(tmpdir(), "roomify-video-"));
+  const dir = await mkdtemp(join(tmpdir(), "panda-draft-video-"));
   try {
     const sourcePath = join(dir, "source.img");
     const renderPath = join(dir, "render.img");

@@ -1,22 +1,25 @@
 import { useState } from "react";
-import { Link, useLocation, useOutletContext } from "react-router";
-import { Bell, Box, LogIn, LogOut, Shield, Sparkles, Wand2 } from "lucide-react";
+import { Link, useLocation, useNavigate, useOutletContext } from "react-router";
+import { Bell, LogIn, LogOut, Shield, Sparkles, Wand2 } from "lucide-react";
 
 import type { AuthContext } from "../type";
 import Button from "./ui/Button";
 import AuthModal from "./AuthModal";
+import PandaLogo from "./PandaLogo";
 import { useSystemAlerts } from "../app/lib/alerts-store";
 
 /**
- * Roomify Studio 2.0 top navigation bar.
+ * Panda Draft top navigation bar.
  *
- * - Left: indigo isometric cube icon + bold "Roomify" wordmark.
- * - Center: Studio / Community links (plus Studio dashboard tabs when signed in).
- * - Right: ghost "Log In" (door-arrow icon) + solid indigo "Get Started" (sparkle).
+ * - Left: geometric Panda Head logo + bold "Panda Draft" wordmark.
+ * - Center: Studio / Community / Mechanic Lab / House Studio / Pricing links,
+ *   plus the Admin Panel link when the signed-in account is an administrator.
+ * - Right: native Log In / Get Started buttons + New Render shortcut.
  */
 export default function Navbar() {
   const { isSignedIn, username, isAdmin, signOut } = useOutletContext<AuthContext>();
   const location = useLocation();
+  const navigate = useNavigate();
   const [isBusy, setIsBusy] = useState(false);
   const [authModal, setAuthModal] = useState<"login" | "register" | null>(null);
   // Live unread alert badge — polled for admins only (RBAC-guarded endpoint).
@@ -43,38 +46,29 @@ export default function Navbar() {
   const linkClass = (path: string) =>
     [
       "inline-flex h-9 items-center rounded-lg px-3 text-sm font-medium studio-transition",
-      location.pathname === path
-        ? "text-ink"
-        : "text-ink-muted hover:text-ink",
+      location.pathname === path ? "text-ink" : "text-ink-muted hover:text-ink",
     ].join(" ");
 
   return (
     <>
-      <header className="sticky top-0 z-40 whitespace-nowrap border-b border-gray-200 bg-white">
+      <header className="sticky top-0 z-40 whitespace-nowrap border-b border-gray-200 bg-white/95 backdrop-blur">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
           {/* Left: brand */}
-          <Link
-            to="/"
-            className="inline-flex items-center gap-2.5 rounded-lg text-ink studio-transition hover:opacity-90"
-            aria-label="Roomify home"
-          >
-            <Box className="size-6 text-brand" strokeWidth={2.25} aria-hidden="true" />
-            <span className="heading-tight text-xl font-bold tracking-tight">Roomify</span>
-          </Link>
+          <PandaLogo asLink size={30} />
 
           {/* Center: navigation */}
           <nav aria-label="Primary" className="hidden items-center gap-1 md:flex">
             <Link to="/" className={linkClass("/")}>
               Studio
             </Link>
-            <Link to="/community" className={linkClass("/community")}>
-              Community
+            <Link to="/studio" className={linkClass("/studio")}>
+              House Studio
             </Link>
             <Link to="/mechanic" className={linkClass("/mechanic")}>
               Mechanic Lab
             </Link>
-            <Link to="/studio" className={linkClass("/studio")}>
-              House Studio
+            <Link to="/community" className={linkClass("/community")}>
+              Community
             </Link>
             <Link to="/pricing" className={linkClass("/pricing")}>
               Pricing
@@ -92,12 +86,16 @@ export default function Navbar() {
             {isAdmin ? (
               <Link
                 to="/admin"
-                className="relative inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-ink-muted studio-transition hover:text-ink"
-                aria-label={unreadCount > 0 ? `Admin — ${unreadCount} unread alert${unreadCount === 1 ? "" : "s"}` : "Admin"}
+                className={[
+                  "relative inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold studio-transition",
+                  location.pathname === "/admin"
+                    ? "bg-brand-soft text-brand"
+                    : "text-brand hover:bg-brand-soft",
+                ].join(" ")}
+                aria-label={unreadCount > 0 ? `Admin Panel — ${unreadCount} unread alert${unreadCount === 1 ? "" : "s"}` : "Admin Panel"}
               >
                 <Shield className="size-4" aria-hidden="true" />
-                Admin
-                <Bell className="size-4" aria-hidden="true" />
+                Admin Panel
                 {unreadCount > 0 ? (
                   <span
                     className="absolute -right-1 -top-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-danger px-1 text-[10px] font-bold leading-none text-white shadow-sm"
@@ -105,7 +103,9 @@ export default function Navbar() {
                   >
                     {unreadCount > 99 ? "99+" : unreadCount}
                   </span>
-                ) : null}
+                ) : (
+                  <Bell className="size-3.5 opacity-60" aria-hidden="true" />
+                )}
               </Link>
             ) : null}
           </nav>
@@ -132,7 +132,7 @@ export default function Navbar() {
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() => setAuthModal("login")}
+                  onClick={() => navigate("/login")}
                   disabled={isBusy}
                   leftIcon={<LogIn className="size-4" aria-hidden="true" />}
                 >
@@ -141,7 +141,7 @@ export default function Navbar() {
                 <Button
                   variant="primary"
                   size="sm"
-                  onClick={() => setAuthModal("register")}
+                  onClick={() => navigate("/signup")}
                   rightIcon={<Sparkles className="size-4" aria-hidden="true" />}
                 >
                   Get Started

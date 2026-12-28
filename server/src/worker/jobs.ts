@@ -44,7 +44,7 @@ export async function handleVideoAssembly(videoId: string): Promise<void> {
       data: { status: "READY", videoUrl: stored.url, videoFileKey: stored.key },
     });
   } catch (error) {
-    console.error("[roomify] video assembly failed", error);
+    console.error("[Panda Draft] video assembly failed", error);
     await prisma.socialVideo.update({
       where: { id: video.id },
       data: { status: "FAILED", error: error instanceof Error ? error.message : "Video assembly failed" },
@@ -136,7 +136,7 @@ export async function handlePublish(postId: string): Promise<void> {
             postId: post.id,
             platform: post.platform,
             platformCommentId: commentId,
-            authorName: "Roomify Studio",
+            authorName: "Panda Draft",
             text: post.commentText,
             isOwnReply: true,
             replyText: post.commentText,
@@ -145,11 +145,11 @@ export async function handlePublish(postId: string): Promise<void> {
           },
         });
       } catch (error) {
-        console.warn("[roomify] first comment failed", error);
+        console.warn("[Panda Draft] first comment failed", error);
       }
     }
   } catch (error) {
-    console.error(`[roomify] publish failed for post ${post.id}`, error);
+    console.error(`[Panda Draft] publish failed for post ${post.id}`, error);
     await prisma.scheduledPost.update({
       where: { id: post.id },
       data: {
@@ -305,7 +305,7 @@ export async function handleCommentMonitor(): Promise<void> {
               postId: post.id,
               platform: post.platform,
               platformCommentId: replyId,
-              authorName: "Roomify Studio",
+              authorName: "Panda Draft",
               text: replyText,
               isOwnReply: true,
               replyText,
@@ -314,7 +314,7 @@ export async function handleCommentMonitor(): Promise<void> {
             },
           });
         } catch (error) {
-          console.warn("[roomify] auto-reply failed", error);
+          console.warn("[Panda Draft] auto-reply failed", error);
           await prisma.commentLog.update({
             where: { id: log.id },
             data: { replyStatus: "FAILED" },
@@ -322,7 +322,7 @@ export async function handleCommentMonitor(): Promise<void> {
         }
       }
     } catch (error) {
-      console.warn(`[roomify] comment poll failed for post ${post.id}`, error);
+      console.warn(`[Panda Draft] comment poll failed for post ${post.id}`, error);
     }
   }
 }

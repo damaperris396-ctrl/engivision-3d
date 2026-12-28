@@ -43,7 +43,7 @@ import { AlertsBanner, AlertsDrawer } from "../../components/AlertCenter";
 import { refreshAlerts, useSystemAlerts } from "../lib/alerts-store";
 
 export function meta() {
-  return [{ title: "Social Automation — Roomify" }];
+  return [{ title: "Social Automation — Panda Draft" }];
 }
 
 const PLATFORMS: Array<{ id: SocialPlatform; label: string; color: string }> = [
@@ -86,7 +86,7 @@ function formatDateTime(value: string | null | undefined): string {
 
 type TabId = "autonomy" | "accounts" | "videos" | "queue" | "comments" | "settings";
 
-const SOCIAL_SNAPSHOT_KEY = "roomify_social_snapshot_v1";
+const SOCIAL_SNAPSHOT_KEY = "panda_draft_social_snapshot_v1";
 
 interface SocialSnapshot {
   accounts: ApiSocialAccount[];
@@ -280,7 +280,7 @@ export default function SocialAutomation() {
         {offline ? (
           <div role="status" className="mt-6 flex items-start gap-2 rounded-lg border border-line bg-workspace px-4 py-3 text-sm text-ink-muted">
             <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
-            <span>Showing your last saved state — the Roomify server is offline. Start it with <code className="rounded bg-white px-1 text-xs">npm run dev:all</code> to sync.</span>
+            <span>Showing your last saved state — the Panda Draft server is offline. Start it with <code className="rounded bg-white px-1 text-xs">npm run dev:all</code> to sync.</span>
           </div>
         ) : null}
 
@@ -992,7 +992,7 @@ function CustomPlatformModal({ onClose, onSaved }: { onClose: () => void; onSave
           </div>
           <div>
             <label htmlFor="cp-handle" className="micro-label block">Account handle / Page ID</label>
-            <input id="cp-handle" value={accountHandle} onChange={(e) => setAccountHandle(e.target.value)} className="studio-input mt-1.5" placeholder="@roomify or page id" />
+            <input id="cp-handle" value={accountHandle} onChange={(e) => setAccountHandle(e.target.value)} className="studio-input mt-1.5" placeholder="@pandadraft or page id" />
           </div>
           <div>
             <label htmlFor="cp-color" className="micro-label block">Brand color / badge</label>
@@ -1010,7 +1010,7 @@ function CustomPlatformModal({ onClose, onSaved }: { onClose: () => void; onSave
         {connectionMode === "WEBHOOK" ? (
           <div>
             <label htmlFor="cp-hook" className="micro-label block">Webhook URL</label>
-            <input id="cp-hook" value={webhookUrl} onChange={(e) => setWebhookUrl(e.target.value)} className="studio-input mt-1.5" placeholder="https://hooks.example.com/roomify" />
+            <input id="cp-hook" value={webhookUrl} onChange={(e) => setWebhookUrl(e.target.value)} className="studio-input mt-1.5" placeholder="https://hooks.example.com/panda-draft" />
           </div>
         ) : (
           <>
@@ -1089,7 +1089,7 @@ function ManualAccountModal({
         </p>
         <div>
           <label className="micro-label block" htmlFor="manual-name">Account name</label>
-          <input id="manual-name" required value={accountName} onChange={(event) => setAccountName(event.target.value)} className="studio-input mt-1.5" placeholder="Roomify Studio" />
+          <input id="manual-name" required value={accountName} onChange={(event) => setAccountName(event.target.value)} className="studio-input mt-1.5" placeholder="Panda Draft Studio" />
         </div>
         <div>
           <label className="micro-label block" htmlFor="manual-id">Platform account ID</label>
@@ -1521,7 +1521,7 @@ function QueueTab({
               id="queue-comment"
               value={commentText}
               onChange={(event) => setCommentText(event.target.value)}
-              placeholder="Want to turn your own 2D floor plan into a 3D render? Try Roomify Studio 2.0 via the link in bio!"
+              placeholder="Want to turn your own 2D floor plan into a 3D render? Try Panda Draft Studio 2.0 via the link in bio!"
               className="studio-input mt-1.5"
             />
           </div>
@@ -1690,7 +1690,7 @@ function CommentsTab({ comments }: { comments: ApiCommentLog[] }) {
               <p className="mt-2 text-sm text-ink">{comment.text}</p>
               {comment.replyText && !comment.isOwnReply ? (
                 <p className="mt-2 rounded-lg border-l-2 border-brand bg-white px-3 py-2 text-sm text-ink-muted">
-                  <span className="font-semibold text-brand">Roomify reply:</span> {comment.replyText}
+                  <span className="font-semibold text-brand">Panda Draft reply:</span> {comment.replyText}
                 </p>
               ) : null}
             </article>

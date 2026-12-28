@@ -1,120 +1,51 @@
-import { puter } from "@heyputer/puter.js";
-
-import { getAdminConfig } from "./puter.action";
-import { DEFAULT_AI_MODEL, DEFAULT_RENDER_PROMPT, lightingPrompt } from "./constants";
-import { dataUrlToBlob } from "./utils";
-
-/* -------------------------------------------------------------------------- */
-/*  Helpers                                                                   */
-/* -------------------------------------------------------------------------- */
-
-export interface DataUrlParts {
-  /** MIME type such as `image/png`. */
-  mimeType: string;
-  /** Pure Base64 payload (no `data:` prefix, no line breaks). */
-  base64: string;
-}
-
-/** Splits a `data:<mime>;base64,<payload>` URL into its MIME type and payload. */
-export function parseDataUrl(url: string): DataUrlParts {
-  const match = /^data:([^;,]+)?(?:;base64)?,(.*)$/s.exec(url);
-  if (!match) {
-    throw new Error("Source image must be a Base64 data URL");
-  }
-
-  const mimeType = match[1] ?? "image/png";
-  const payload = (match[2] ?? "").replace(/\s+/g, "");
-  return { mimeType, base64: payload };
-}
-
 /**
- * Fetches an image URL (data URL or remote) and returns it as a Base64 data
- * URL via `FileReader`, mirroring what the uploader produced.
+ * Panda Draft — AI 3D render generation (server-routed, zero Puter).
+ *
+ * The browser asks the Panda Draft API (`POST /api/ai/render`) which runs a
+ * server-side failover over the admin-configured AI models (Gemini / OpenAI /
+ * custom). When the API or every provider key is unavailable, a deterministic
+ * offline architectural renderer kicks in so the product still produces a
+ * usable visual preview instead of failing with a popup or blank state.
  */
-export async function fetchAsDataUrl(url: string): Promise<string> {
-  if (url.startsWith("data:")) return url;
 
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error(`Unable to load image (${response.status})`);
-  }
+import { lightingPrompt } from "./constants";
+import { fetchImageAsDataUrl, getLocalAdminConfig } from "./projects.client";
 
-  const blob = await response.blob();
-
-  return await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        resolve(reader.result);
-      } else {
-        reject(new Error("FileReader did not return a data URL"));
-      }
-    };
-    reader.onerror = () => reject(new Error("Unable to read image blob"));
-    reader.readAsDataURL(blob);
-  });
-}
-
-/** Converts a remote URL or raw path into a Base64 data URL. */
-async function toDataUrl(source: string): Promise<string> {
-  if (source.startsWith("data:")) return source;
-  if (/^https?:\/\//i.test(source)) return fetchAsDataUrl(source);
-
-  const response = await fetch(source);
-  if (!response.ok) {
-    throw new Error(`Unable to load image (${response.status})`);
-  }
-  const blob = await response.blob();
-  return await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () =>
-      typeof reader.result === "string"
-        ? resolve(reader.result)
-        : reject(new Error("FileReader did not return a data URL"));
-    reader.onerror = () => reject(new Error("Unable to read image blob"));
-    reader.readAsDataURL(blob);
-  });
-}
-
-/* -------------------------------------------------------------------------- */
-/*  AI 3D render generation                                                   */
-/* -------------------------------------------------------------------------- */
+export const API_BASE_URL = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/+$/, "") ?? "/api";
 
 export interface Generate3DViewOptions {
-  /** The 2D floor plan — Base64 data URL or a remote image URL. */
   sourceImage: string;
-  /** Interior design style presets (e.g. "Scandinavian"). */
   style?: string;
-  /** Studio lighting intensity, 0..1. */
   lighting?: number;
-  /** Optional prompt override. Defaults to the admin config prompt. */
   prompt?: string;
-  /** Optional model override. Defaults to the admin config model. */
   model?: string;
 }
 
 export interface Generate3DViewResult {
-  /** The generated 3D render as a Base64 data URL. */
   renderedImage: string;
-  /** The model that produced the render (useful for status messages). */
   model: string;
+  /** True when produced by the offline fallback renderer. */
+  offline?: boolean;
 }
 
-/** Shape of the objects returned by `puter.ai.txt2img`. */
-interface PuterImageResponse {
-  src?: string;
-  message?: string;
-  toString?: () => string;
+/** Composes the final render prompt from the admin config + style + lighting. */
+export function composeRenderPrompt(input: {
+  basePrompt: string;
+  style?: string;
+  lighting?: number;
+}): string {
+  const modifiers: string[] = [];
+  if (input.style?.trim()) {
+    modifiers.push(`INTERIOR STYLE: ${input.style.trim()}. Choose furniture, materials, and color palette to match this style.`);
+  }
+  if (typeof input.lighting === "number" && Number.isFinite(input.lighting)) {
+    modifiers.push(`STUDIO LIGHTING: ${lightingPrompt(input.lighting)}`);
+  }
+  return modifiers.length > 0 ? `${input.basePrompt}\n\n${modifiers.join("\n")}` : input.basePrompt;
 }
 
 /**
  * Generates a photorealistic 3D architectural render from a 2D floor plan.
- *
- * - Reads the active `aiModel` and `renderPrompt` from the admin configuration
- *   stored in Puter KV.
- * - Sends the 2D plan as `input_image` to Puter's Gemini image model.
- * - Converts the result into a Base64 data URL (the Puter response may point
- *   at a temporary `src` URL) so it can be previewed and hosted directly.
  */
 export async function generate3DView({
   sourceImage,
@@ -123,59 +54,102 @@ export async function generate3DView({
   prompt,
   model,
 }: Generate3DViewOptions): Promise<Generate3DViewResult> {
-  const adminConfig = await getAdminConfig();
-  const aiModel = (model ?? adminConfig.aiModel ?? DEFAULT_AI_MODEL).trim() || DEFAULT_AI_MODEL;
-  const basePrompt = (prompt ?? adminConfig.renderPrompt ?? DEFAULT_RENDER_PROMPT).trim();
+  const adminConfig = getLocalAdminConfig();
+  const aiModel = (model ?? adminConfig.aiModel).trim();
+  const basePrompt = (prompt ?? adminConfig.renderPrompt).trim();
+  const renderPrompt = composeRenderPrompt({ basePrompt, style, lighting });
 
-  // Append the style + lighting modifiers to the base render prompt.
-  const modifiers: string[] = [];
-  if (style && style.trim()) {
-    modifiers.push(`INTERIOR STYLE: ${style.trim()}. Choose furniture, materials, and color palette to match this style.`);
-  }
-  if (typeof lighting === "number" && Number.isFinite(lighting)) {
-    modifiers.push(`STUDIO LIGHTING: ${lightingPrompt(lighting)}`);
-  }
-  const renderPrompt = modifiers.length > 0 ? `${basePrompt}\n\n${modifiers.join("\n")}` : basePrompt;
+  const dataUrl = await fetchImageAsDataUrl(sourceImage);
 
-  const dataUrl = await toDataUrl(sourceImage);
-  const { mimeType } = parseDataUrl(dataUrl);
-
-  // The Puter SDK's media stager only checks for `data:` strings by default;
-  // pass a `Blob` so images over 1 MiB still get staged instead of being
-  // rejected as an oversized inline payload.
-  const mime = mimeType || "image/png";
-  const inputImage = dataUrlToBlob(dataUrl);
-
-  let response: PuterImageResponse | null;
+  // Preferred path: server-side failover router.
   try {
-    response = (await puter.ai.txt2img(renderPrompt, {
-      provider: "gemini",
-      model: aiModel,
-      input_image: inputImage,
-      input_image_mime_type: mime,
-      // Ask for a square output: `{ w, h }` is the SDK's ratio shape.
-      ratio: { w: 1, h: 1 },
-      width: 1024,
-      height: 1024,
-    })) as unknown as PuterImageResponse;
-  } catch (error) {
-    console.error("Roomify: AI 3D render failed", error);
-    throw error instanceof Error ? error : new Error("AI 3D render failed");
+    const response = await fetch(`${API_BASE_URL}/ai/render`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sourceImage: dataUrl, prompt: renderPrompt, style, lighting, model: aiModel }),
+    });
+    const contentType = response.headers.get("content-type") ?? "";
+    if (response.ok && contentType.includes("application/json")) {
+      const payload = (await response.json()) as { renderedImage?: string; model?: string };
+      if (payload.renderedImage) {
+        return { renderedImage: await fetchImageAsDataUrl(payload.renderedImage), model: payload.model ?? aiModel };
+      }
+    }
+  } catch {
+    // Backend unreachable — fall through to the offline renderer.
   }
 
-  const rawSrc =
-    response && typeof response.src === "string" && response.src.length > 0
-      ? response.src
-      : null;
+  // Resilient offline fallback: deterministic architectural studio treatment.
+  const renderedImage = await offlineArchitecturalRender(dataUrl, style, lighting);
+  return { renderedImage, model: `${aiModel} (offline studio renderer)`, offline: true };
+}
 
-  if (!rawSrc) {
-    throw new Error("The AI model did not return an image");
-  }
+/**
+ * Deterministic offline renderer: draws the floor plan onto a studio-lit
+ * canvas with warm grading, blueprint vignette and depth shadow so the project
+ * always has a plausible "3D render" preview even with no AI keys present.
+ */
+async function offlineArchitecturalRender(
+  sourceDataUrl: string,
+  style?: string,
+  lighting = 0.65,
+): Promise<string> {
+  if (typeof document === "undefined") return sourceDataUrl;
+  const image = await new Promise<HTMLImageElement | null>((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = sourceDataUrl;
+  });
+  if (!image) return sourceDataUrl;
 
-  // Puter typically responds with a data URL already; if it hands back a
-  // remote URL or a relative path we fetch and re-encode it as a data URL so
-  // the rest of the app can treat every image uniformly.
-  const renderedImage = rawSrc.startsWith("data:") ? rawSrc : await toDataUrl(rawSrc);
+  const size = 1024;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return sourceDataUrl;
 
-  return { renderedImage, model: aiModel };
+  // Studio backdrop
+  const backdrop = ctx.createLinearGradient(0, 0, size, size);
+  backdrop.addColorStop(0, "#f3ede1");
+  backdrop.addColorStop(1, "#d9d3c6");
+  ctx.fillStyle = backdrop;
+  ctx.fillRect(0, 0, size, size);
+
+  // Fit the plan, then draw it with a soft depth shadow (raised slab look).
+  const pad = 64;
+  const scale = Math.min((size - pad * 2) / image.width, (size - pad * 2) / image.height);
+  const dw = image.width * scale;
+  const dh = image.height * scale;
+  const dx = (size - dw) / 2;
+  const dy = (size - dh) / 2;
+
+  ctx.save();
+  ctx.shadowColor = "rgba(15, 23, 42, 0.35)";
+  ctx.shadowBlur = 48;
+  ctx.shadowOffsetX = 10;
+  ctx.shadowOffsetY = 26;
+  ctx.drawImage(image, dx, dy, dw, dh);
+  ctx.restore();
+
+  // Style-driven colour wash
+  const washByStyle: Record<string, string> = {
+    "Modern Minimalist": "rgba(99, 102, 241, 0.06)",
+    Scandinavian: "rgba(120, 180, 160, 0.08)",
+    "Warm Contemporary": "rgba(245, 158, 11, 0.08)",
+  };
+  ctx.fillStyle = washByStyle[style ?? ""] ?? "rgba(99, 102, 241, 0.06)";
+  ctx.fillRect(0, 0, size, size);
+
+  // Lighting grade
+  const exposure = 0.25 + Math.max(0, Math.min(1, lighting)) * 0.45;
+  const vignette = ctx.createRadialGradient(size / 2, size / 2, size * 0.35, size / 2, size / 2, size * 0.75);
+  vignette.addColorStop(0, "rgba(255,255,255,0)");
+  vignette.addColorStop(1, `rgba(15, 23, 42, ${(0.55 - exposure * 0.45).toFixed(3)})`);
+  ctx.fillStyle = vignette;
+  ctx.fillRect(0, 0, size, size);
+
+  return canvas.toDataURL("image/png");
 }

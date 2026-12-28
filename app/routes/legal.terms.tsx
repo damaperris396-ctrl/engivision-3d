@@ -2,7 +2,7 @@ import LegalLayout from "../../components/LegalLayout";
 import { BUSINESS } from "../lib/business";
 
 export function meta() {
-  return [{ title: "Terms of Service — Roomify" }];
+  return [{ title: "Terms of Service — Panda Draft" }];
 }
 
 export default function TermsOfService() {
@@ -11,7 +11,7 @@ export default function TermsOfService() {
       <section>
         <h2 className="heading-tight text-lg font-semibold text-ink">1. Acceptance</h2>
         <p>
-          By creating an account or using {BUSINESS.name} (&ldquo;Roomify Studio 2.0&rdquo;), you agree to these Terms.
+          By creating an account or using {BUSINESS.name} (&ldquo;Panda Draft Studio 2.0&rdquo;), you agree to these Terms.
           If you do not agree, do not use the service.
         </p>
       </section>

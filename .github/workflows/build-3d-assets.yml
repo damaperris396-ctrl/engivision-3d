@@ -1,0 +1,230 @@
+# Panda Draft — Heavy Compute 3D Asset Compilation Pipeline
+#
+# Triggered on push of raw 3D source assets (raw_assets/**/*.blend|fbx|obj|glb).
+# Runs entirely on GitHub's runners (no local Blender required):
+#   1. Installs headless Blender + Python 3 + Cython + g++ + gltfpack (meshoptimizer)
+#   2. scripts/process_blender.py   → loads via bpy, normalizes hierarchy names,
+#                                     applies transforms, packs PBR textures, exports .glb
+#   3. scripts/setup.py + fast_mesh_analyzer.pyx → Cython/C++ bounding-box + vertex
+#                                     metadata pass: exact floor Y elevations + part
+#                                     (X,Y,Z) pivot centers → catalog.json
+#   4. gltfpack -cc                 → compresses .glb by 80–90% into public/models/
+#   5. Auto-commits compressed .glb files + updated catalog.json back to the repo.
+#
+# The committed output is served by the Cloudflare Worker at /api/models/search
+# and /api/models/stream (functions/api/models.ts).
+
+name: Build 3D Assets
+
+on:
+  push:
+    paths:
+      - "raw_assets/**/*.blend"
+      - "raw_assets/**/*.fbx"
+      - "raw_assets/**/*.obj"
+      - "raw_assets/**/*.glb"
+      - "scripts/process_blender.py"
+      - "scripts/fast_mesh_analyzer.pyx"
+      - "scripts/setup.py"
+      - "scripts/build_catalog.py"
+      - ".github/workflows/build-3d-assets.yml"
+  workflow_dispatch:
+    inputs:
+      compress:
+        description: "Run gltfpack -cc compression"
+        required: false
+        default: "true"
+
+concurrency:
+  group: build-3d-assets-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  BLENDER_VERSION: "4.2.3"
+  GLTFPACK_VERSION: "0.24"
+  RAW_DIR: "raw_assets"
+  OUT_DIR: "public/models"
+  CATALOG_PATH: "public/models/catalog.json"
+
+jobs:
+  compile-3d-assets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Setup Python 3
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install system toolchain (g++, Blender deps, gltfpack)
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            g++ build-essential python3-dev xz-utils curl unzip libxi6 libxrender1 \
+            libxkbcommon0 libsm6 libgl1 libglu1-mesa libegl1 libgles2 libxxf86vm1 libxfixes3
+
+          # --- Headless Blender (official Linux tarball) ---
+          BLENDER_TARBALL="blender-${BLENDER_VERSION}-linux-x64.tar.xz"
+          curl -fsSL "https://download.blender.org/release/Blender${BLENDER_VERSION%.*}/${BLENDER_TARBALL}" -o "/tmp/${BLENDER_TARBALL}"
+          tar -xJf "/tmp/${BLENDER_TARBALL}" -C /opt
+          ln -sf "/opt/blender-${BLENDER_VERSION}-linux-x64/blender" /usr/local/bin/blender
+          blender --version
+
+          # --- gltfpack (meshoptimizer) ---
+          curl -fsSL "https://github.com/zeux/meshoptimizer/releases/download/v${GLTFPACK_VERSION}/gltfpack-linux.zip" -o /tmp/gltfpack.zip
+          unzip -o /tmp/gltfpack.zip -d /usr/local/bin
+          chmod +x /usr/local/bin/gltfpack
+          gltfpack -h | head -n 3 || true
+
+      - name: Install Python build dependencies
+        run: |
+          python -m pip install --upgrade pip wheel setuptools
+          pip install cython
+
+      - name: Build Cython/C++ mesh analyzer extension
+        working-directory: scripts
+        run: |
+          set -euo pipefail
+          python setup.py build_ext --inplace
+          ls -la *.so || true
+
+      - name: Discover raw assets
+        id: discover
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUT_DIR"
+          echo "FOUND=0" >> "$GITHUB_ENV"
+          if [ -d "$RAW_DIR" ]; then
+            FIND=$(find "$RAW_DIR" -type f \( -iname '*.blend' -o -iname '*.fbx' -o -iname '*.obj' -o -iname '*.glb' \) | sort)
+            COUNT=$(echo "$FIND" | grep -c . || true)
+            echo "FOUND=${COUNT}" >> "$GITHUB_ENV"
+            echo "RAW_FILES<<EOF" >> "$GITHUB_ENV"
+            echo "$FIND" >> "$GITHUB_ENV"
+            echo "EOF" >> "$GITHUB_ENV"
+            echo "Discovered ${COUNT} raw asset(s)"
+          else
+            echo "No raw_assets directory — nothing to process."
+          fi
+
+      - name: Stage 1 — Blender bpy preprocessing (normalize hierarchy + pack textures)
+        if: env.FOUND != '0'
+        run: |
+          set -euo pipefail
+          while IFS= read -r asset; do
+            [ -z "$asset" ] && continue
+            echo "── Processing $asset"
+            blender --background --factory-startup \
+              --python scripts/process_blender.py -- \
+              --input "$asset" \
+              --out-dir "$OUT_DIR" \
+              --meta-dir "$OUT_DIR/meta"
+          done <<< "${RAW_FILES}"
+
+      - name: Stage 2 — Cython/C++ analyzer (floor Y heights + part pivots)
+        if: env.FOUND != '0'
+        run: |
+          set -euo pipefail
+          python scripts/build_catalog.py \
+            --models-dir "$OUT_DIR" \
+            --meta-dir "$OUT_DIR/meta" \
+            --catalog "$CATALOG_PATH"
+
+      - name: Stage 3 — gltfpack -cc compression (80–90% smaller .glb)
+        if: env.FOUND != '0' && (github.event.inputs.compress != 'false')
+        run: |
+          set -euo pipefail
+          # gltfpack can't write in-place — compress to a temp file then swap.
+          for glb in $(find "$OUT_DIR" -maxdepth 2 -type f -iname '*.glb' ! -path '*/meta/*' ! -name '*.cc.glb' | sort); do
+            raw_bytes=$(stat -c%s "$glb")
+            tmp="${glb%.glb}.cc.glb"
+            if gltfpack -i "$glb" -o "$tmp" -cc -si 0.5 -noq 2>/dev/null; then
+              new_bytes=$(stat -c%s "$tmp")
+              # Keep the compressed file when it actually got smaller.
+              if [ "$new_bytes" -gt 0 ] && [ "$new_bytes" -lt "$raw_bytes" ]; then
+                mv "$tmp" "$glb"
+                pct=$(( 100 - (new_bytes * 100 / raw_bytes) ))
+                echo "  ${glb}: ${raw_bytes} → ${new_bytes} bytes (−${pct}%)"
+              else
+                rm -f "$tmp"
+                echo "  ${glb}: compression not beneficial (kept original)"
+              fi
+            else
+              rm -f "$tmp"
+              echo "  ${glb}: gltfpack failed — kept original"
+            fi
+          done
+
+      - name: Update catalog size metadata + fallback copy
+        if: env.FOUND != '0'
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, time
+          for path in ("public/models/catalog.json", "warehouse-template/catalog.json"):
+              if not os.path.exists(path):
+                  continue
+              with open(path, "r", encoding="utf-8") as f:
+                  data = json.load(f)
+              updated = False
+              for model in data.get("models", []):
+                  glb = model.get("glbUrl", "")
+                  if glb.startswith("models/") or glb.startswith("public/models/"):
+                      local = glb.removeprefix("public/")
+                      if os.path.exists(local):
+                          size = os.path.getsize(local)
+                          if model.get("sizeBytes") != size:
+                              model["sizeBytes"] = size
+                              updated = True
+              if updated:
+                  data["updatedAt"] = time.strftime("%Y-%m-%d")
+                  with open(path, "w", encoding="utf-8") as f:
+                      json.dump(data, f, indent=2)
+                      f.write("\n")
+                  print(f"updated {path}")
+          PY
+
+      - name: Upload build artifacts
+        if: env.FOUND != '0'
+        uses: actions/upload-artifact@v4
+        with:
+          name: panda-draft-compiled-models
+          path: |
+            public/models/**/*.glb
+            public/models/catalog.json
+
+      - name: Commit compressed .glb + catalog.json
+        if: env.FOUND != '0'
+        run: |
+          set -euo pipefail
+          git config user.name "panda-draft-bot"
+          git config user.email "bot@pandadraft.studio"
+          git add public/models warehouse-template/catalog.json || true
+          if git diff --cached --quiet; then
+            echo "No asset changes to commit."
+          else
+            git commit -m "chore(3d): compile + compress raw assets [skip ci]"
+            git push
+            echo "Committed compiled models + catalog.json"
+          fi
+
+      - name: Summary
+        run: |
+          {
+            echo "### Panda Draft 3D Asset Pipeline"
+            echo ""
+            echo "- Raw assets found: **${{ env.FOUND }}**"
+            echo "- Output: \`$OUT_DIR/\`"
+            echo "- Catalog: \`$CATALOG_PATH\`"
+            echo "- Compression: \`gltfpack -cc\`"
+          } >> "$GITHUB_STEP_SUMMARY"

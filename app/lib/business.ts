@@ -3,8 +3,8 @@
  * Sourced from VITE_* env vars (non-secret, safe to bundle).
  */
 export const BUSINESS = {
-  name: (import.meta.env.VITE_BUSINESS_NAME as string | undefined) || "Roomify Studio",
+  name: (import.meta.env.VITE_BUSINESS_NAME as string | undefined) || "Panda Draft",
   address: (import.meta.env.VITE_BUSINESS_ADDRESS as string | undefined) || "",
-  supportEmail: (import.meta.env.VITE_SUPPORT_EMAIL as string | undefined) || "support@roomify.example",
+  supportEmail: (import.meta.env.VITE_SUPPORT_EMAIL as string | undefined) || "support@pandadraft.example",
   registrationId: (import.meta.env.VITE_BUSINESS_REGISTRATION_ID as string | undefined) || "",
 } as const;

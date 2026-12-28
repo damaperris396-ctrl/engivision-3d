@@ -3,6 +3,7 @@ import { Link } from "react-router";
 
 import { DEFAULT_SITE_SETTINGS, loadSiteSettings } from "../app/lib/site-settings";
 import type { ApiSiteSettings } from "../app/lib/api";
+import PandaLogo from "./PandaLogo";
 
 const LEGAL_LINKS = [
   { to: "/privacy", label: "Privacy Policy" },
@@ -11,13 +12,13 @@ const LEGAL_LINKS = [
   { to: "/cookies", label: "Cookie Policy" },
 ];
 
-const SETTINGS_EVENT = "roomify:site-settings";
+const SETTINGS_EVENT = "panda-draft:site-settings";
 
 /**
  * Site-wide footer. Footer links, brand, business details and copyright are
  * loaded from the public backend endpoint (`/api/public/settings`) with a
- * localStorage fallback — never from Puter, so logged-out visitors see the
- * admin-configured footer instantly without any popup.
+ * localStorage fallback so logged-out visitors see the admin-configured
+ * footer instantly without any third-party popup.
  */
 export default function SiteFooter() {
   const [settings, setSettings] = useState<ApiSiteSettings>(DEFAULT_SITE_SETTINGS);
@@ -49,7 +50,7 @@ export default function SiteFooter() {
     <footer className="border-t border-line bg-white">
       <div className="mx-auto grid max-w-7xl gap-8 px-4 py-10 sm:px-6 lg:grid-cols-4 lg:px-8">
         <div>
-          <p className="heading-tight text-lg font-bold text-ink">{settings.brandTitle}</p>
+          <PandaLogo size={28} wordmarkClassName="text-base" />
           <p className="mt-2 max-w-xs text-xs leading-5 text-ink-muted">{settings.tagline}</p>
         </div>
 
@@ -103,7 +104,7 @@ export default function SiteFooter() {
       <div className="border-t border-line">
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-2 px-4 py-5 text-xs text-ink-faint sm:flex-row sm:px-6 lg:px-8">
           <p>{copyright}</p>
-          <p>Built with transparency — all statistics reflect real, live data.</p>
+          <p>Built with geometric precision — all statistics reflect real, live data.</p>
         </div>
       </div>
     </footer>

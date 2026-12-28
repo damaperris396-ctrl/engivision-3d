@@ -25,7 +25,7 @@ export default function StyleConfig({ style, onStyleChange, lighting, onLighting
         </span>
         <div>
           <p className="micro-label text-brand">Style & Room Configuration</p>
-          <h3 className="heading-tight text-base font-semibold text-ink">How should Roomify dress the room?</h3>
+          <h3 className="heading-tight text-base font-semibold text-ink">How should Panda Draft dress the room?</h3>
         </div>
       </div>
 

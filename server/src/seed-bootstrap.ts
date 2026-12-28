@@ -186,8 +186,17 @@ async function main() {
   await ensureFreeStarterPlan();
   await ensureBlockedKeywords();
 
+  // Permanently authorized Super Admin (damaperris396@gmail.com by default).
+  const superAdminEmail = (process.env.SUPER_ADMIN_EMAIL || "damaperris396@gmail.com").trim().toLowerCase();
+  await prisma.adminEntry.upsert({
+    where: { identifier: superAdminEmail },
+    create: { identifier: superAdminEmail, isRoot: true },
+    update: { isRoot: true },
+  });
+  await prisma.user.updateMany({ where: { email: superAdminEmail }, data: { role: "ADMIN" } });
+
   const rootEmail = process.env.ROOT_ADMIN_EMAIL?.trim().toLowerCase();
-  if (rootEmail) {
+  if (rootEmail && rootEmail !== superAdminEmail) {
     await prisma.adminEntry.upsert({
       where: { identifier: rootEmail },
       create: { identifier: rootEmail, isRoot: true },
@@ -196,13 +205,13 @@ async function main() {
     await prisma.user.updateMany({ where: { email: rootEmail }, data: { role: "ADMIN" } });
   }
 
-  console.log("[roomify-bootstrap] platforms, AI models, site settings, payment gateways, plans, safety keywords, root admin ready");
+  console.log("[panda-draft-bootstrap] platforms, AI models, site settings, payment gateways, plans, safety keywords, super admin ready");
 }
 
 if (process.argv[1] && /seed-bootstrap\.(ts|js)$/.test(process.argv[1])) {
   main()
     .catch((error) => {
-      console.error("[roomify-bootstrap] failed", error);
+      console.error("[panda-draft-bootstrap] failed", error);
       process.exit(1);
     })
     .finally(async () => {

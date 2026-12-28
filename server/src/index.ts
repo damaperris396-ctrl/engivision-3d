@@ -18,6 +18,7 @@ import { adminRouter } from "./routes/admin.routes.js";
 import { publicRouter } from "./routes/public.routes.js";
 import { autonomyRouter, adminModelRouter } from "./routes/autonomy.routes.js";
 import { paymentsRouter } from "./routes/payments.routes.js";
+import { modelsRouter, adminModelsRouter } from "./routes/models.routes.js";
 import { registerJobs } from "./worker/jobs.js";
 import { rateLimit } from "./redis.js";
 import { clientIp, ipBanMiddleware, logSecurityEvent } from "./services/security.js";
@@ -78,10 +79,10 @@ app.use(ipBanMiddleware);
 
 // Load balancer / container healthcheck + readiness indicator.
 app.get("/health", (_req, res) => {
-  res.json({ ok: true, service: "roomify-api", pid: process.pid, time: new Date().toISOString() });
+  res.json({ ok: true, service: "panda-draft-api", pid: process.pid, time: new Date().toISOString() });
 });
 app.get("/api/health", (_req, res) => {
-  res.json({ ok: true, service: "roomify-api", time: new Date().toISOString() });
+  res.json({ ok: true, service: "panda-draft-api", time: new Date().toISOString() });
 });
 
 // Redis-backed API rate limiting (auth endpoints add a tighter per-IP limit).
@@ -107,11 +108,13 @@ app.use("/api", async (req, res, next) => {
 });
 
 app.use("/api/public", publicRouter);
+app.use("/api/models", modelsRouter);
 app.use("/api/payments", paymentsRouter);
 app.use("/api/auth", authRouter);
 app.use("/api/projects", projectsRouter);
 app.use("/api/social", socialRouter);
 app.use("/api/autonomy", autonomyRouter);
+app.use("/api/admin/models", adminModelsRouter);
 app.use("/api/admin", adminModelRouter);
 app.use("/api/videos", videosRouter);
 app.use("/api/posts", postsRouter);
@@ -125,7 +128,7 @@ app.use((_req, res) => {
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 app.use((error: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  console.error("[roomify-api] unhandled error", error);
+  console.error("[panda-draft-api] unhandled error", error);
   res.status(500).json({ error: config.env === "production" ? "Internal server error" : error.message });
 });
 
@@ -139,11 +142,11 @@ if (process.env.ROOMIFY_DISABLE_WORKER !== "1") {
 if (process.env.ROOMIFY_DISABLE_AUTONOMOUS !== "1") {
   import("./workers/autonomousWorker.js")
     .then((mod) => mod.registerAutonomousWorker())
-    .catch((error) => console.warn("[roomify-api] autonomous worker not started", error));
+    .catch((error) => console.warn("[panda-draft-api] autonomous worker not started", error));
 }
 
 const server = app.listen(config.port, () => {
-  console.log(`[roomify-api] listening on http://localhost:${config.port}`);
+  console.log(`[panda-draft-api] listening on http://localhost:${config.port}`);
 });
 
 async function shutdown() {

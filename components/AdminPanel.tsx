@@ -13,6 +13,8 @@ import {
   Database,
   Film,
   Gauge,
+  Globe2,
+  Layers,
   Loader2,
   MessageSquare,
   Plus,
@@ -46,6 +48,8 @@ import {
   type PaymentGatewayInput,
   type PaymentGatewayProvider,
   type SubscriptionPlanInput,
+  type WarehouseModel,
+  type WarehouseModelInput,
 } from "../app/lib/api";
 import type { AuthContext } from "../type";
 import Navbar from "./Navbar";
@@ -53,12 +57,13 @@ import Button from "./ui/Button";
 import { AlertsBanner, AlertsDrawer } from "./AlertCenter";
 import { useSystemAlerts } from "../app/lib/alerts-store";
 
-type AdminTab = "overview" | "projects" | "ai" | "social" | "payments" | "security" | "footer";
+type AdminTab = "overview" | "projects" | "ai" | "warehouse" | "social" | "payments" | "security" | "footer";
 
 const TABS: Array<{ id: AdminTab; label: string; icon: typeof Gauge }> = [
   { id: "overview", label: "Overview & Admins", icon: Gauge },
   { id: "projects", label: "Projects & Community", icon: Boxes },
   { id: "ai", label: "AI Models", icon: Bot },
+  { id: "warehouse", label: "3D Warehouse", icon: Layers },
   { id: "social", label: "Social & Videos", icon: Film },
   { id: "payments", label: "Payments & Plans", icon: CreditCard },
   { id: "security", label: "Security & Moderation", icon: ShieldAlert },
@@ -169,6 +174,7 @@ export default function AdminPanel() {
           ) : null}
           {tab === "projects" ? <ProjectsManager /> : null}
           {tab === "ai" ? <AiModelsManager /> : null}
+          {tab === "warehouse" ? <WarehouseManager /> : null}
           {tab === "social" ? (
             <div className="space-y-6">
               <PlatformsManager />
@@ -816,9 +822,9 @@ function FooterLegalManager() {
       setPolicies(res.settings.legalPolicies ?? {});
       setSaved(true);
       // Push the new settings to any visible footer immediately.
-      window.dispatchEvent(new CustomEvent("roomify:site-settings", { detail: res.settings }));
+      window.dispatchEvent(new CustomEvent("panda-draft:site-settings", { detail: res.settings }));
       try {
-        window.localStorage.setItem("roomify_site_settings_v1", JSON.stringify(res.settings));
+        window.localStorage.setItem("panda_draft_site_settings_v1", JSON.stringify(res.settings));
       } catch {
         // ignore storage failures
       }
@@ -865,7 +871,7 @@ function FooterLegalManager() {
           </div>
           <div>
             <label htmlFor="site-copyright" className="micro-label block">Copyright line (use {"{year}"})</label>
-            <input id="site-copyright" value={settings.copyrightLine} onChange={(e) => update({ copyrightLine: e.target.value })} className="studio-input mt-1.5" placeholder="© {year} Roomify Studio. All rights reserved." />
+            <input id="site-copyright" value={settings.copyrightLine} onChange={(e) => update({ copyrightLine: e.target.value })} className="studio-input mt-1.5" placeholder="© {year} Panda Draft. All rights reserved." />
           </div>
           <div className="lg:col-span-2">
             <label htmlFor="site-admin-alert-email" className="micro-label block">Admin Alert Email</label>
@@ -1949,5 +1955,288 @@ function BlockedKeywordsManager() {
         </ul>
       )}
     </section>
+  );
+}
+/* -------------------------------------------------------------------------- */
+/*  3D Warehouse Manager — GitHub-backed .glb model catalog (admin CRUD)       */
+/* -------------------------------------------------------------------------- */
+
+const WAREHOUSE_CATEGORIES = ["architecture", "automotive", "interior", "product", "other"] as const;
+
+const EMPTY_WAREHOUSE_FORM = {
+  title: "",
+  category: "architecture" as WarehouseModelInput["category"],
+  glbUrl: "",
+  thumbnailUrl: "",
+  description: "",
+  tags: "",
+  floorHeights: "",
+  parts: "",
+  pivots: "",
+  license: "CC0-1.0",
+  author: "",
+};
+
+/** Parses the optional pivots JSON ({ "hood": { x, y, z } }) safely. */
+function parsePivots(value: string): WarehouseModelInput["pivots"] {
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, { x?: number; y?: number; z?: number }>;
+    const out: NonNullable<WarehouseModelInput["pivots"]> = {};
+    for (const [key, point] of Object.entries(parsed)) {
+      if (point && typeof point.x === "number" && typeof point.y === "number" && typeof point.z === "number") {
+        out[key] = { x: point.x, y: point.y, z: point.z };
+      }
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function splitCsv(value: string): string[] {
+  return value
+    .split(/[,\n]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function parseNumbers(value: string): number[] {
+  return splitCsv(value)
+    .map((n) => Number(n))
+    .filter((n) => Number.isFinite(n));
+}
+
+function WarehouseManager() {
+  const [models, setModels] = useState<WarehouseModel[]>([]);
+  const [form, setForm] = useState(EMPTY_WAREHOUSE_FORM);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [filter, setFilter] = useState("");
+  const [loading, setLoading] = useState(true);
+  const { busy, error, run } = useAdminAction();
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await api.admin.listModels();
+      setModels(res.models);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useEffect(() => {
+    void load().catch(() => setLoading(false));
+  }, [load]);
+
+  const resetForm = () => {
+    setForm(EMPTY_WAREHOUSE_FORM);
+    setEditingId(null);
+  };
+
+  const startEdit = (model: WarehouseModel) => {
+    setEditingId(model.id);
+    setForm({
+      title: model.title,
+      category: model.category,
+      glbUrl: model.glbUrl,
+      thumbnailUrl: model.thumbnailUrl ?? "",
+      description: model.description ?? "",
+      tags: (model.tags ?? []).join(", "),
+      floorHeights: (model.floorHeights ?? []).join(", "),
+      parts: (model.parts ?? []).join(", "),
+      pivots: model.pivots ? JSON.stringify(model.pivots) : "",
+      license: model.license ?? "CC0-1.0",
+      author: model.author ?? "",
+    });
+  };
+
+  const save = (event: FormEvent) => {
+    event.preventDefault();
+    void run("save-model", async () => {
+      const payload: WarehouseModelInput = {
+        title: form.title.trim(),
+        category: form.category,
+        glbUrl: form.glbUrl.trim(),
+        thumbnailUrl: form.thumbnailUrl.trim() || undefined,
+        description: form.description.trim() || undefined,
+        tags: splitCsv(form.tags),
+        floorHeights: parseNumbers(form.floorHeights),
+        parts: splitCsv(form.parts),
+        pivots: parsePivots(form.pivots),
+        license: form.license.trim() || "CC0-1.0",
+        author: form.author.trim() || undefined,
+      };
+      if (editingId) await api.admin.updateModel(editingId, payload);
+      else await api.admin.createModel(payload);
+      resetForm();
+      await load();
+    });
+  };
+
+  const remove = (model: WarehouseModel) => {
+    if (!window.confirm(`Delete "${model.title}" from the 3D Warehouse?`)) return;
+    void run(model.id, async () => {
+      await api.admin.deleteModel(model.id);
+      await load();
+    });
+  };
+
+  const filtered = models.filter((m) => {
+    const q = filter.trim().toLowerCase();
+    if (!q) return true;
+    return [m.title, m.category, m.description ?? "", ...(m.tags ?? [])].join(" ").toLowerCase().includes(q);
+  });
+
+  return (
+    <div className="space-y-6">
+      <section className="studio-card p-6 sm:p-8">
+        <div className="flex items-center gap-3">
+          <span className="inline-flex size-10 items-center justify-center rounded-xl bg-brand-soft text-brand">
+            <Globe2 className="size-5" aria-hidden="true" />
+          </span>
+          <div>
+            <p className="micro-label text-brand">3D Model Warehouse</p>
+            <h2 className="heading-tight text-lg font-semibold text-ink">GitHub-backed .glb catalog</h2>
+          </div>
+        </div>
+        <p className="mt-3 max-w-2xl text-sm leading-6 text-ink-muted">
+          Manage the .glb model entries served by the Cloudflare Worker at{" "}
+          <code className="rounded bg-workspace px-1 text-[11px]">/api/models/search</code> and streamed through{" "}
+          <code className="rounded bg-workspace px-1 text-[11px]">/api/models/stream</code>. Each entry appears in the
+          Model Warehouse search inside the House Studio and Mechanic Lab viewports.
+        </p>
+      </section>
+
+      <section className="studio-card p-6 sm:p-8">
+        <h2 className="heading-tight text-lg font-semibold text-ink">
+          {editingId ? "Edit 3D model entry" : "Add a .glb model entry"}
+        </h2>
+        <form onSubmit={save} className="mt-5 grid gap-4 lg:grid-cols-2">
+          <div>
+            <label htmlFor="wm-title" className="micro-label block">Title</label>
+            <input id="wm-title" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} className="studio-input mt-1.5" placeholder="Multi-Floor Modern House" required />
+          </div>
+          <div>
+            <label htmlFor="wm-category" className="micro-label block">Category</label>
+            <select id="wm-category" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value as WarehouseModelInput["category"] })} className="studio-input mt-1.5">
+              {WAREHOUSE_CATEGORIES.map((cat) => (
+                <option key={cat} value={cat}>{cat}</option>
+              ))}
+            </select>
+          </div>
+          <div className="lg:col-span-2">
+            <label htmlFor="wm-glb" className="micro-label block">.glb URL (GitHub raw / CDN)</label>
+            <input id="wm-glb" value={form.glbUrl} onChange={(e) => setForm({ ...form, glbUrl: e.target.value })} className="studio-input mt-1.5 font-mono text-xs" placeholder="models/architecture/multi-floor-house.glb or https://…/model.glb" required />
+            <p className="mt-1 text-[11px] text-ink-faint">Relative paths resolve against <code className="rounded bg-workspace px-1">GITHUB_MODELS_REPO</code> (e.g. <code className="rounded bg-workspace px-1">damaperris/engivision-models</code>).</p>
+          </div>
+          <div className="lg:col-span-2">
+            <label htmlFor="wm-thumb" className="micro-label block">Thumbnail URL (optional)</label>
+            <input id="wm-thumb" value={form.thumbnailUrl} onChange={(e) => setForm({ ...form, thumbnailUrl: e.target.value })} className="studio-input mt-1.5 font-mono text-xs" placeholder="thumbnails/house.jpg" />
+          </div>
+          <div className="lg:col-span-2">
+            <label htmlFor="wm-desc" className="micro-label block">Description</label>
+            <textarea id="wm-desc" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} rows={2} className="studio-input mt-1.5" placeholder="Short description shown on the warehouse card…" />
+          </div>
+          <div>
+            <label htmlFor="wm-tags" className="micro-label block">Tags (comma-separated)</label>
+            <input id="wm-tags" value={form.tags} onChange={(e) => setForm({ ...form, tags: e.target.value })} className="studio-input mt-1.5" placeholder="house, modern, walkthrough" />
+          </div>
+          <div>
+            <label htmlFor="wm-floors" className="micro-label block">Floor heights (metres, comma-separated)</label>
+            <input id="wm-floors" value={form.floorHeights} onChange={(e) => setForm({ ...form, floorHeights: e.target.value })} className="studio-input mt-1.5 tabular-nums" placeholder="0, 3.1, 6.2" />
+          </div>
+          <div className="lg:col-span-2">
+            <label htmlFor="wm-parts" className="micro-label block">Interactive part names (comma-separated)</label>
+            <input id="wm-parts" value={form.parts} onChange={(e) => setForm({ ...form, parts: e.target.value })} className="studio-input mt-1.5" placeholder="Hood Panel, Engine Block, Piston Assembly, Radiator" />
+          </div>
+          <div className="lg:col-span-2">
+            <label htmlFor="wm-pivots" className="micro-label block">Part pivots — JSON (auto-filled by the Cython/C++ analyzer)</label>
+            <textarea id="wm-pivots" value={form.pivots} onChange={(e) => setForm({ ...form, pivots: e.target.value })} rows={2} className="studio-input mt-1.5 font-mono text-xs" placeholder={'{"hood":{"x":0,"y":1.02,"z":1.5}}'} />
+          </div>
+          <div>
+            <label htmlFor="wm-license" className="micro-label block">License</label>
+            <input id="wm-license" value={form.license} onChange={(e) => setForm({ ...form, license: e.target.value })} className="studio-input mt-1.5" placeholder="CC0-1.0" />
+          </div>
+          <div>
+            <label htmlFor="wm-author" className="micro-label block">Author / source</label>
+            <input id="wm-author" value={form.author} onChange={(e) => setForm({ ...form, author: e.target.value })} className="studio-input mt-1.5" placeholder="Poly Haven / Khronos (CC0)" />
+          </div>
+          <div className="flex gap-2 lg:col-span-2">
+            <Button type="submit" variant="primary" size="md" disabled={busy === "save-model"} leftIcon={<Save className="size-4" aria-hidden="true" />}>
+              {editingId ? "Update model" : "Add to warehouse"}
+            </Button>
+            {editingId ? <Button variant="outline" size="md" onClick={resetForm}>Cancel</Button> : null}
+          </div>
+        </form>
+        {error ? <p role="alert" className="mt-3 text-sm text-danger">{error}</p> : null}
+      </section>
+
+      <section className="studio-card p-6 sm:p-8">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <h2 className="heading-tight text-lg font-semibold text-ink">Warehouse models ({models.length})</h2>
+          <div className="relative w-full sm:w-64">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-faint" aria-hidden="true" />
+            <input value={filter} onChange={(e) => setFilter(e.target.value)} className="studio-input h-10 pl-9" placeholder="Filter models…" aria-label="Filter warehouse models" />
+          </div>
+        </div>
+        <div className="studio-divider my-5" />
+        {loading ? (
+          <div className="flex items-center gap-2 text-sm text-ink-muted"><Loader2 className="size-4 animate-spin" aria-hidden="true" /> Loading warehouse models…</div>
+        ) : filtered.length === 0 ? (
+          <p className="text-sm text-ink-muted">{models.length === 0 ? "No models added yet. Add a .glb entry above, or connect your GitHub catalog.json." : "No matching models."}</p>
+        ) : (
+          <div className="space-y-3">
+            {filtered.map((model) => (
+              <article key={model.id} className="flex flex-col gap-3 rounded-xl border border-line bg-workspace p-4 lg:flex-row lg:items-start lg:justify-between">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-ink">
+                    {model.title}{" "}
+                    <span className="ml-1 status-pill status-pill--neutral">{model.category}</span>
+                    {model.source ? <span className="ml-1.5 status-pill status-pill--private">{model.source}</span> : null}
+                  </p>
+                  <p className="mt-1 truncate font-mono text-[11px] text-ink-muted">{model.glbUrl}</p>
+                  {model.description ? <p className="mt-1 line-clamp-2 text-xs text-ink-muted">{model.description}</p> : null}
+                  <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] text-ink-faint">
+                    {(model.tags ?? []).slice(0, 8).map((tag) => (
+                      <span key={tag} className="rounded-full border border-line bg-white px-2 py-0.5">{tag}</span>
+                    ))}
+                    {(model.floorHeights ?? []).length > 0 ? (
+                      <span className="rounded-full border border-brand/30 bg-brand-soft px-2 py-0.5 text-brand">
+                        {(model.floorHeights ?? []).length} floors
+                      </span>
+                    ) : null}
+                    {(model.parts ?? []).length > 0 ? (
+                      <span className="rounded-full border border-line bg-white px-2 py-0.5">
+                        {(model.parts ?? []).length} parts
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+                <div className="flex shrink-0 flex-wrap gap-2">
+                  <Button variant="outline" size="sm" onClick={() => startEdit(model)}>Edit</Button>
+                  <Button variant="danger" size="sm" disabled={busy === model.id} onClick={() => remove(model)} leftIcon={<Trash2 className="size-4" aria-hidden="true" />}>Delete</Button>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="studio-card p-6 sm:p-8">
+        <h2 className="heading-tight text-lg font-semibold text-ink">GitHub catalog.json layout</h2>
+        <p className="mt-2 text-sm leading-6 text-ink-muted">
+          The repo (<code className="rounded bg-workspace px-1 text-[11px]">engivision-models</code>) should follow this structure.
+          Copy <code className="rounded bg-workspace px-1 text-[11px]">warehouse-template/catalog.json</code> and{" "}
+          <code className="rounded bg-workspace px-1 text-[11px]">README.md</code> from this project to get started.
+        </p>
+        <pre className="mt-4 overflow-x-auto rounded-xl border border-line bg-workspace p-4 text-xs leading-5 text-ink-muted">{`engivision-models/
+├── catalog.json
+├── README.md
+└── models/
+    ├── architecture/*.glb     # multi-floor house, pavilion, …
+    └── automotive/*.glb       # sports car, inline-4 engine, …`}</pre>
+      </section>
+    </div>
   );
 }

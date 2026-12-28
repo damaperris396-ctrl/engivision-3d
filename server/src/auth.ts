@@ -33,22 +33,81 @@ declare global {
 
 const SESSION_TTL_SECONDS = config.sessionTtlDays * 24 * 60 * 60;
 
+/**
+ * Permanently authorized Super Admin. Any account with this email is treated
+ * as ADMIN regardless of DB role — guarantees Admin Panel access even when
+ * Postgres / Redis are offline.
+ */
+export const SUPER_ADMIN_EMAIL = (config.superAdminEmail || "damaperris396@gmail.com").trim().toLowerCase();
+
+export function isSuperAdminEmail(email: string | null | undefined): boolean {
+  return typeof email === "string" && email.trim().toLowerCase() === SUPER_ADMIN_EMAIL;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Process-local session + user KV fallback (keeps auth working offline)     */
+/* -------------------------------------------------------------------------- */
+
+interface LocalSessionRecord {
+  user: SessionUser;
+  expiresAt: number;
+}
+
+const localSessions = new Map<string, LocalSessionRecord>();
+const localUsers = new Map<string, SessionUser & { passwordHash: string }>();
+
+function pruneLocalSessions(): void {
+  const now = Date.now();
+  for (const [id, record] of localSessions) {
+    if (record.expiresAt <= now) localSessions.delete(id);
+  }
+}
+
+export function localSessionExists(sessionId: string): SessionUser | null {
+  pruneLocalSessions();
+  return localSessions.get(sessionId)?.user ?? null;
+}
+
+export function rememberLocalSession(sessionId: string, user: SessionUser): void {
+  pruneLocalSessions();
+  localSessions.set(sessionId, { user, expiresAt: Date.now() + SESSION_TTL_SECONDS * 1000 });
+}
+
+export function forgetLocalSession(sessionId: string): void {
+  localSessions.delete(sessionId);
+}
+
+export function rememberLocalUser(user: SessionUser & { passwordHash: string }): void {
+  localUsers.set(user.email.toLowerCase(), user);
+  localUsers.set(user.username.toLowerCase(), user);
+}
+
+export function findLocalUserByIdentifier(identifier: string): (SessionUser & { passwordHash: string }) | null {
+  return localUsers.get(identifier.toLowerCase()) ?? null;
+}
+
 /* -------------------------------------------------------------------------- */
 /*  Session creation / lookup (stateless: opaque id -> Redis payload)         */
 /* -------------------------------------------------------------------------- */
 
 export async function createSession(user: SessionUser): Promise<string> {
   const sessionId = newToken();
+  // Always keep a process-local copy so sessions survive Redis/Postgres outages.
+  rememberLocalSession(sessionId, user);
   await storeSession(sessionId, user, SESSION_TTL_SECONDS);
   await registerUserSession(user.id, sessionId, SESSION_TTL_SECONDS);
   return sessionId;
 }
 
 export async function destroySession(sessionId: string): Promise<void> {
+  forgetLocalSession(sessionId);
   await deleteSession(sessionId);
 }
 
 export async function destroyAllUserSessions(userId: string): Promise<number> {
+  for (const [id, record] of localSessions) {
+    if (record.user.id === userId) localSessions.delete(id);
+  }
   return deleteUserSessions(userId);
 }
 
@@ -62,8 +121,18 @@ function readSessionId(req: Request): string | undefined {
 export async function readSession(req: Request): Promise<SessionUser | null> {
   const sessionId = readSessionId(req);
   if (!sessionId) return null;
-  const stored = await readStoredSession<SessionUser>(sessionId);
+
+  // 1. Redis-backed session payload (fast path).
+  let stored = await readStoredSession<SessionUser>(sessionId);
+
+  // 2. Process-local fallback if Redis is down or empty.
+  if (!stored) {
+    stored = localSessionExists(sessionId);
+  }
   if (!stored) return null;
+
+  // Super Admin email is always treated as admin.
+  const promoteSuper = isSuperAdminEmail(stored.email);
 
   // Re-validate against the DB: an account that was suspended or deleted must
   // immediately lose access even if its session is still in Redis.
@@ -72,19 +141,34 @@ export async function readSession(req: Request): Promise<SessionUser | null> {
       where: { id: stored.id },
       select: { id: true, email: true, username: true, name: true, role: true, status: true },
     });
-    if (!dbUser || dbUser.status !== "ACTIVE") return null;
-    req.sessionId = sessionId;
-    return {
-      id: dbUser.id,
-      email: dbUser.email,
-      username: dbUser.username,
-      name: dbUser.name,
-      role: dbUser.role,
-      isAdmin: dbUser.role === "ADMIN" || (await isAdminIdentifier(dbUser.username, dbUser.email, dbUser.id)),
-    };
+    if (dbUser) {
+      if (dbUser.status !== "ACTIVE") return null;
+      req.sessionId = sessionId;
+      return {
+        id: dbUser.id,
+        email: dbUser.email,
+        username: dbUser.username,
+        name: dbUser.name,
+        role: dbUser.role,
+        isAdmin:
+          promoteSuper ||
+          dbUser.role === "ADMIN" ||
+          (await isAdminIdentifier(dbUser.username, dbUser.email, dbUser.id)),
+      };
+    }
   } catch {
-    return null;
+    // Postgres offline — fall through to the session payload (local fallback).
   }
+
+  req.sessionId = sessionId;
+  return {
+    id: stored.id,
+    email: stored.email,
+    username: stored.username,
+    name: stored.name,
+    role: promoteSuper ? "ADMIN" : stored.role,
+    isAdmin: promoteSuper || stored.isAdmin || stored.role === "ADMIN",
+  };
 }
 
 async function isAdminIdentifier(username: string, email: string, id: string): Promise<boolean> {
@@ -154,7 +238,7 @@ export async function optionalAuth(req: Request, _res: Response, next: NextFunct
 export function setSessionCookie(res: Response, sessionId: string) {
   res.cookie(config.sessionCookieName, sessionId, {
     httpOnly: true,
-    sameSite: "strict",
+    sameSite: "lax",
     secure: config.env === "production",
     maxAge: SESSION_TTL_SECONDS * 1000,
     path: "/",

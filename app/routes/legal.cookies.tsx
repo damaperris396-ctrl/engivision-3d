@@ -2,7 +2,7 @@ import LegalLayout from "../../components/LegalLayout";
 import { BUSINESS } from "../lib/business";
 
 export function meta() {
-  return [{ title: "Cookie Policy — Roomify" }];
+  return [{ title: "Cookie Policy — Panda Draft" }];
 }
 
 export default function CookiePolicy() {
@@ -12,7 +12,7 @@ export default function CookiePolicy() {
         <h2 className="heading-tight text-lg font-semibold text-ink">1. What cookies are</h2>
         <p>
           Cookies are small text files stored on your device. {BUSINESS.name} uses a small number of cookies and similar
-          technologies to operate Roomify Studio 2.0.
+          technologies to operate Panda Draft Studio 2.0.
         </p>
       </section>
       <section>
@@ -29,7 +29,7 @@ export default function CookiePolicy() {
             <tbody>
               <tr className="border-b border-line">
                 <td className="py-2 pr-4 font-medium text-ink">Strictly necessary</td>
-                <td className="py-2 pr-4">Keeps you signed in (<code className="rounded bg-workspace px-1 text-xs">roomify_session</code>) and protects forms from abuse.</td>
+                <td className="py-2 pr-4">Keeps you signed in (<code className="rounded bg-workspace px-1 text-xs">panda_draft_session</code>) and protects forms from abuse.</td>
                 <td className="py-2">Always on</td>
               </tr>
               <tr className="border-b border-line">

@@ -32,9 +32,9 @@ const DEFAULT_ADMIN_USERNAMES = ['studio_admin', SUPER_ADMIN_USERNAME];
 export const ADMIN_USERNAMES: readonly string[] = Array.from(
   new Set([...DEFAULT_ADMIN_USERNAMES, ...ENV_ADMIN_USERNAMES])
 );
-export const ADMIN_CONFIG_KV_KEY = 'roomify_admin_config';
-export const ADMIN_CLAIM_KV_KEY = 'roomify_admin_claim';
-export const ADMIN_LIST_KV_KEY = 'roomify_admin_emails';
+export const ADMIN_CONFIG_KV_KEY = 'panda_draft_admin_config';
+export const ADMIN_CLAIM_KV_KEY = 'panda_draft_admin_claim';
+export const ADMIN_LIST_KV_KEY = 'panda_draft_admin_emails';
 
 export const DESIGN_STYLES = [
   'Modern Minimalist',

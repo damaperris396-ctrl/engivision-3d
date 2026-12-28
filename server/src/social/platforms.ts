@@ -325,7 +325,7 @@ async function publishYouTube(input: PublishInput, caption: string): Promise<Pub
   if (!videoResponse.ok) throw new Error("Unable to download rendered MP4 for YouTube upload");
   const videoBuffer = Buffer.from(await videoResponse.arrayBuffer());
 
-  const boundary = `----roomify-${Date.now()}`;
+  const boundary = `----panda-draft-${Date.now()}`;
   const metadata = JSON.stringify({
     snippet: {
       title: input.title.slice(0, 100),

@@ -9,7 +9,7 @@ import ProjectCard from "../../components/ProjectCard";
 import Button from "../../components/ui/Button";
 
 export function meta() {
-  return [{ title: "My Projects — Roomify" }];
+  return [{ title: "My Projects — Panda Draft" }];
 }
 
 export default function MyProjects() {
@@ -78,7 +78,7 @@ export default function MyProjects() {
                 Log in to see your projects
               </p>
               <p className="max-w-md text-sm leading-6 text-ink-muted">
-                Your saved renders and their social videos live in your Roomify Studio workspace.
+                Your saved renders and their social videos live in your Panda Draft Studio workspace.
               </p>
             </div>
           ) : isLoading ? (

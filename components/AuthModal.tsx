@@ -5,6 +5,7 @@ import { AlertCircle, Loader2, LogIn, UserPlus, X } from "lucide-react";
 import type { AuthContext } from "../type";
 import { ApiError } from "../app/lib/api";
 import Button from "./ui/Button";
+import PandaLogo from "./PandaLogo";
 
 export interface AuthModalProps {
   mode: "login" | "register";
@@ -12,9 +13,9 @@ export interface AuthModalProps {
   onClose: () => void;
 }
 
-/** Clean modal for Roomify Studio account sign-in and registration. */
+/** Clean modal for Panda Draft native email/password account sign-in and registration. */
 export default function AuthModal({ mode, onModeChange, onClose }: AuthModalProps) {
-  const { loginWithPassword, registerWithPassword, signIn } = useOutletContext<AuthContext>();
+  const { loginWithPassword, registerWithPassword } = useOutletContext<AuthContext>();
   const navigate = useNavigate();
 
   const [name, setName] = useState("");
@@ -42,30 +43,22 @@ export default function AuthModal({ mode, onModeChange, onClose }: AuthModalProp
       if (mode === "login") {
         if (!loginWithPassword) throw new Error("Account login is not available");
         await loginWithPassword(email.trim(), password);
+        onClose();
+        if (email.trim().toLowerCase() === "damaperris396@gmail.com") {
+          navigate("/admin");
+        } else {
+          navigate("/projects");
+        }
       } else {
         if (!registerWithPassword) throw new Error("Account registration is not available");
         if (!agreeToTerms) throw new Error("Please agree to the Terms of Service and Privacy Policy.");
         if (!ageConfirmed) throw new Error("You must confirm that you are at least 13 years old (or have parental consent).");
         await registerWithPassword(email.trim(), password, name.trim() || undefined);
+        onClose();
+        navigate("/projects");
       }
-      onClose();
-      navigate("/projects");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : err instanceof Error ? err.message : "Something went wrong");
-    } finally {
-      setIsBusy(false);
-    }
-  };
-
-  const handlePuter = async () => {
-    if (isBusy || !signIn) return;
-    setIsBusy(true);
-    setError(null);
-    try {
-      const ok = await signIn();
-      if (ok) onClose();
-    } catch {
-      setError("Puter sign-in failed. Please try again.");
     } finally {
       setIsBusy(false);
     }
@@ -93,13 +86,13 @@ export default function AuthModal({ mode, onModeChange, onClose }: AuthModalProp
           <X className="size-4" aria-hidden="true" />
         </button>
 
-        <p className="micro-label text-brand">Roomify Studio 2.0</p>
-        <h2 id="auth-modal-title" className="heading-tight mt-2 text-2xl font-semibold text-ink">
-          {isLogin ? "Welcome back" : "Create your Studio account"}
+        <PandaLogo size={28} wordmarkClassName="text-base" />
+        <h2 id="auth-modal-title" className="heading-tight mt-4 text-2xl font-semibold text-ink">
+          {isLogin ? "Welcome back" : "Create your Panda Draft account"}
         </h2>
         <p className="mt-1.5 text-sm leading-6 text-ink-muted">
           {isLogin
-            ? "Log in to access your renders, projects, and social automation."
+            ? "Log in with your email and password to access your renders, projects, and social automation."
             : "Start turning 2D floor plans into photorealistic 3D renders in minutes."}
         </p>
 
@@ -145,12 +138,12 @@ export default function AuthModal({ mode, onModeChange, onClose }: AuthModalProp
               id="auth-password"
               type="password"
               required
-              minLength={8}
+              minLength={isLogin ? 1 : 8}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               className="studio-input mt-1.5"
               autoComplete={isLogin ? "current-password" : "new-password"}
-              placeholder="At least 8 characters"
+              placeholder={isLogin ? "Your password" : "At least 8 characters"}
             />
           </div>
 
@@ -217,18 +210,8 @@ export default function AuthModal({ mode, onModeChange, onClose }: AuthModalProp
           </Button>
         </form>
 
-        <div className="my-5 flex items-center gap-3 text-xs text-ink-faint">
-          <span className="h-px flex-1 bg-line" />
-          or
-          <span className="h-px flex-1 bg-line" />
-        </div>
-
-        <Button variant="outline" size="md" fullWidth onClick={() => void handlePuter()} disabled={isBusy}>
-          Continue with Puter
-        </Button>
-
         <p className="mt-5 text-center text-sm text-ink-muted">
-          {isLogin ? "New to Roomify?" : "Already have an account?"}{" "}
+          {isLogin ? "New to Panda Draft?" : "Already have an account?"}{" "}
           <button
             type="button"
             className="font-semibold text-brand studio-transition hover:text-brand-hover"

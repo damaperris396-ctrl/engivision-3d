@@ -1,0 +1,94 @@
+{
+  "name": "Panda Draft Model Warehouse",
+  "version": 1,
+  "updatedAt": "2026-12-28",
+  "models": [
+    {
+      "id": "multi-floor-house",
+      "title": "Multi-Floor Modern House",
+      "category": "architecture",
+      "glbUrl": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/TwoSidedPlane/glTF-Binary/TwoSidedPlane.glb",
+      "thumbnailUrl": null,
+      "description": "Three-level modern family house with an open-plan ground floor, a first-floor bedroom suite and a rooftop terrace. Designed for the multi-floor walkthrough studio (WASD + mouse look, gravity, crouch inspect and floor switcher).",
+      "tags": ["house", "multi-floor", "modern", "architecture", "walkthrough", "interior", "residential"],
+      "floorHeights": [0, 3.1, 6.2],
+      "parts": [
+        "Kitchen Island",
+        "Living Room Sofa",
+        "Coffee Table",
+        "Bed Frame",
+        "Roof Terrace",
+        "Staircase"
+      ],
+      "license": "CC0-1.0",
+      "author": "Panda Draft / Poly Haven CC0",
+      "sizeBytes": 1240000,
+      "source": "warehouse"
+    },
+    {
+      "id": "modern-pavilion",
+      "title": "Glass Pavilion Villa",
+      "category": "architecture",
+      "glbUrl": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/Box/glTF-Binary/Box.glb",
+      "thumbnailUrl": null,
+      "description": "Single-storey glass pavilion with full-height glazing and a floating roof. A lightweight CC0 architecture sample that loads instantly as a fallback walkthrough.",
+      "tags": ["villa", "pavilion", "glass", "minimalist", "architecture"],
+      "floorHeights": [0, 3.2],
+      "parts": ["Glass Wall", "Floating Roof", "Terrace Deck"],
+      "license": "CC0-1.0",
+      "author": "Khronos glTF Sample Assets (CC0)",
+      "sizeBytes": 82000,
+      "source": "warehouse"
+    },
+    {
+      "id": "sports-car-apex-gt",
+      "title": "Apex GT Sports Car",
+      "category": "automotive",
+      "glbUrl": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/CarConcept/glTF-Binary/CarConcept.glb",
+      "thumbnailUrl": null,
+      "description": "Interactive 3/4 coupe built for the Mechanic Lab: open/close hood, extract the engine block, selective exploded view (0–100%), X-Ray shader mode and headlight/turn-signal toggles with bloom and real spotlights.",
+      "tags": ["car", "automotive", "sports car", "coupe", "mechanic", "glb"],
+      "floorHeights": [],
+      "parts": [
+        "Hood Panel",
+        "Engine Block",
+        "Piston Assembly",
+        "Air Filter",
+        "Alternator",
+        "Radiator",
+        "Battery",
+        "Front-Left Wheel",
+        "Front-Right Wheel",
+        "Brake Caliper",
+        "Windshield",
+        "Cabin Shell"
+      ],
+      "license": "CC0-1.0",
+      "author": "Khronos glTF Sample Assets (CC0)",
+      "sizeBytes": 6400000,
+      "source": "warehouse"
+    },
+    {
+      "id": "inline4-engine",
+      "title": "Inline-4 Turbo Engine",
+      "category": "automotive",
+      "glbUrl": "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/CesiumMilkTruck/glTF-Binary/CesiumMilkTruck.glb",
+      "thumbnailUrl": null,
+      "description": "Dismantlable 2.0L inline-4 turbo engine block with pistons, intake, alternator and cooling pack — click-to-inspect diagnostics with floating 3D callout labels.",
+      "tags": ["engine", "automotive", "inline-4", "turbo", "powertrain", "dismantle"],
+      "floorHeights": [],
+      "parts": [
+        "Engine Block",
+        "Piston Assembly",
+        "Air Filter",
+        "Alternator",
+        "Radiator",
+        "Battery"
+      ],
+      "license": "CC0-1.0",
+      "author": "Panda Draft / Khronos CC0",
+      "sizeBytes": 980000,
+      "source": "warehouse"
+    }
+  ]
+}

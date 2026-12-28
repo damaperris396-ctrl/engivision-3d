@@ -18,7 +18,7 @@ export default defineConfig({
   },
   server: {
     proxy: {
-      // Route /api/* to the Roomify backend on port 3001 so it always returns
+      // Route /api/* to the Panda Draft backend on port 3001 so it always returns
       // JSON (never the SPA's index.html fallback → never an HTML 502 body).
       "/api": {
         target: process.env.VITE_API_PROXY_TARGET ?? "http://localhost:3001",

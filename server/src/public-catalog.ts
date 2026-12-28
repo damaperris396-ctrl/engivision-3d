@@ -24,7 +24,7 @@ export const SAMPLE_VIDEOS: SampleVideo[] = [
     title: "Sample Test Video #1",
     description: "Playable test clip for previewing, scheduling, and auto-commenting.",
     videoUrl: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4",
-    hashtags: ["#sample", "#roomify", "#testvideo", "#3drender"],
+    hashtags: ["#sample", "#pandadraft", "#testvideo", "#3drender"],
     durationSec: 15,
   },
   {
@@ -32,7 +32,7 @@ export const SAMPLE_VIDEOS: SampleVideo[] = [
     title: "Sample Test Video #2",
     description: "Playable test clip for the content calendar and publishing queue.",
     videoUrl: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4",
-    hashtags: ["#sample", "#roomify", "#testvideo", "#architecture"],
+    hashtags: ["#sample", "#pandadraft", "#testvideo", "#architecture"],
     durationSec: 15,
   },
   {
@@ -40,7 +40,7 @@ export const SAMPLE_VIDEOS: SampleVideo[] = [
     title: "Sample Test Video #3",
     description: "Playable test clip for validating custom social platform posting.",
     videoUrl: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
-    hashtags: ["#sample", "#roomify", "#testvideo", "#interiordesign"],
+    hashtags: ["#sample", "#pandadraft", "#testvideo", "#interiordesign"],
     durationSec: 15,
   },
   {
@@ -48,7 +48,7 @@ export const SAMPLE_VIDEOS: SampleVideo[] = [
     title: "Sample Test Video #4",
     description: "Playable test clip for the approval-mode workflow and comments inbox.",
     videoUrl: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",
-    hashtags: ["#sample", "#roomify", "#testvideo", "#floorplan"],
+    hashtags: ["#sample", "#pandadraft", "#testvideo", "#floorplan"],
     durationSec: 15,
   },
   {
@@ -56,7 +56,7 @@ export const SAMPLE_VIDEOS: SampleVideo[] = [
     title: "Sample Test Video #5",
     description: "Playable test clip for end-to-end scheduling and auto-reply testing.",
     videoUrl: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4",
-    hashtags: ["#sample", "#roomify", "#testvideo", "#aidesign"],
+    hashtags: ["#sample", "#pandadraft", "#testvideo", "#aidesign"],
     durationSec: 15,
   },
 ];
@@ -87,9 +87,9 @@ export const BUILT_IN_AI_MODELS: BuiltInAiModel[] = [
     isBuiltIn: true,
   },
   {
-    name: "Roomify 3D Architectural Engine",
-    provider: "roomify",
-    model: "roomify-3d-architectural-v2",
+    name: "Panda Draft 3D Architectural Engine",
+    provider: "panda-draft",
+    model: "panda-draft-3d-architectural-v2",
     type: "RENDER",
     endpointUrl: null,
     prompt:

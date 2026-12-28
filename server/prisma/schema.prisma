@@ -1,4 +1,4 @@
-// Roomify Studio 2.0 — PostgreSQL schema
+// Panda Draft Studio 2.0 — PostgreSQL schema
 // Tables: User, Project, SocialAccount, SocialVideo, ScheduledPost, CommentLog, AppSetting,
 //         SystemAlert, AdminEntry, SocialPlatformDefinition, AiModelPreset, ContentPrompt,
 //         NicheComment, SiteSetting, PaymentGateway, PaymentTransaction, SubscriptionPlan,
@@ -232,7 +232,7 @@ model AppSetting {
   activeHoursEnd    Int      @default(24)
   recurringSlots    Json     @default("[]") // [{ time: "10:00", platforms: ["TIKTOK", ...] }]
   commentGuidelines String   @default("")
-  firstComment      String   @default("Want to turn your own 2D floor plan into a 3D render? Try Roomify Studio 2.0 via the link in bio!")
+  firstComment      String   @default("Want to turn your own 2D floor plan into a 3D render? Try Panda Draft Studio 2.0 via the link in bio!")
   updatedAt         DateTime @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -364,12 +364,12 @@ model NicheComment{
 
 model SiteSetting {
   id             String   @id @default("default")
-  brandTitle     String   @default("Roomify Studio")
-  tagline        String   @default("Turn 2D floor plans into photorealistic 3D renders and automate social publishing.")
-  businessName   String   @default("Roomify Studio")
+  brandTitle     String   @default("Panda Draft")
+  tagline        String   @default("Turn 2D floor plans into photorealistic 3D renders, browse the .glb Model Warehouse, and automate social publishing.")
+  businessName   String   @default("Panda Draft")
   address        String   @default("")
   registrationId String   @default("")
-  supportEmail   String   @default("hello@roomify.studio")
+  supportEmail   String   @default("hello@pandadraft.studio")
   copyrightLine  String   @default("")
   footerLinks    Json     @default("[]") // [{ label, href }]
   legalPolicies  Json     @default("{}") // { privacy, terms, refund, cookies } -> plain text
@@ -402,7 +402,7 @@ model SystemAlert {
 }
 
 // ---------------------------------------------------------------------------
-// Payment gateways — direct-payout provider credentials (never routed via Puter)
+// Payment gateways — direct-payout provider credentials (never routed via third parties)
 // Secrets (secretKey, webhookSecret, mpesaConsumerSecret, mpesaPasskey, paypalSecret)
 // are stored as AES-256-GCM ciphertext and never returned to clients.
 // ---------------------------------------------------------------------------
@@ -543,6 +543,35 @@ model BlockedKeyword {
   updatedAt DateTime @updatedAt
 
   @@index([isActive])
+}
+
+// ---------------------------------------------------------------------------
+// WarehouseModel — 3D .glb model warehouse catalog (GitHub-backed, admin CRUD)
+// ---------------------------------------------------------------------------
+
+model WarehouseModel {
+  id           String   @id @default(cuid())
+  title        String
+  category     String   @default("architecture") // architecture | automotive | interior | product | other
+  glbUrl       String   @db.Text
+  thumbnailUrl String?  @db.Text
+  description  String   @default("")
+  tags         Json     @default("[]") // string[]
+  floorHeights Json     @default("[]") // number[]
+  parts        Json     @default("[]") // string[]
+  pivots       Json     @default("{}") // { [partName]: { x, y, z } } — Cython/C++ analyzer pivots
+  license      String   @default("CC0-1.0")
+  author       String   @default("")
+  sizeBytes    Int?
+  source       String   @default("warehouse")
+  sortOrder    Int      @default(0)
+  isActive     Boolean  @default(true)
+  createdBy    String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([category, isActive])
+  @@index([sortOrder])
 }
 
 // ---------------------------------------------------------------------------

@@ -2,7 +2,7 @@ import LegalLayout from "../../components/LegalLayout";
 import { BUSINESS } from "../lib/business";
 
 export function meta() {
-  return [{ title: "Refund & Cancellation Policy — Roomify" }];
+  return [{ title: "Refund & Cancellation Policy — Panda Draft" }];
 }
 
 export default function RefundPolicy() {

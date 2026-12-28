@@ -1,16 +1,17 @@
-# Roomify Studio 2.0 — Cloudflare Workers deployment (SPA + static assets)
+# Panda Draft (engivision-3d) — Cloudflare Workers deployment (SPA + Worker API)
 #
-# The React Router v7 app is built as a client-side SPA (`ssr: false` in
-# react-router.config.ts) and served from Cloudflare Workers Static Assets.
-# All heavy processing (AI renders, FFmpeg 9:16 video assembly, social
-# publishing, drip commenting) runs on the Express + BullMQ backend (server/)
-# — the Worker only ships the static app, keeping the user's laptop idle.
+# `main = "worker.js"` runs the Worker for every request; `[assets]` serves the
+# built React Router SPA from `./build/client`. `run_worker_first = ["/api/*"]`
+# guarantees `/api/*` requests (POST/GET auth + model search/stream) execute the
+# Worker BEFORE static assets, so POST /api/auth/login can never return 405.
 #
-# Deploy:   npx wrangler deploy
+# Deploy:   .\node_modules\.bin\wrangler.cmd deploy
 # Preview:  npm run cf:preview
-# API URL:  set VITE_API_URL at build time (e.g. https://api.roomify.studio)
+# Secrets:  wrangler secret put SESSION_SECRET
+#           wrangler secret put GITHUB_MODELS_TOKEN   (optional, private repos)
 
 name = "engivision-3d"
+main = "worker.js"
 compatibility_date = "2025-12-01"
 compatibility_flags = ["nodejs_compat"]
 
@@ -23,15 +24,28 @@ enabled = true
 [assets]
 directory = "./build/client"
 # Serve the SPA for any unmatched path so client-side routes (/social, /admin,
-# /mechanic, /studio, …) work on hard refresh.
+# /mechanic, /studio, /login, …) work on hard refresh.
 not_found_handling = "single-page-application"
+# Execute the Worker for all /api/* requests before static assets.
+run_worker_first = ["/api/*"]
 
 [vars]
-# Build-time API base is read by Vite; keep `/api` when the Worker proxies the
-# backend on the same origin (or set the absolute API origin here).
+# Build-time API base is read by Vite; keep `/api` when the Worker serves the
+# API on the same origin (or set an absolute API origin here).
 VITE_API_URL = "/api"
+# GitHub 3D Model Warehouse repository (owner/repo) + branch.
+GITHUB_MODELS_REPO = "damaperris/engivision-models"
+GITHUB_MODELS_BRANCH = "main"
+
+# Workers KV binding for durable user accounts (optional). Create it with:
+#   wrangler kv namespace create AUTH_KV
+# then paste the returned `id` below and uncomment:
+#
+# [[kv_namespaces]]
+# binding = "AUTH_KV"
+# id = "<your-kv-namespace-id>"
 
 # Example custom domain (enable after adding your zone to Cloudflare):
 # [[routes]]
-# pattern = "roomify.studio"
+# pattern = "pandadraft.studio"
 # custom_domain = true

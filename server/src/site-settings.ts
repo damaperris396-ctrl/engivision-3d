@@ -37,12 +37,12 @@ export const DEFAULT_FOOTER_LINKS: FooterLink[] = [
 
 export function defaultSiteSettings(): SiteSettings {
   return {
-    brandTitle: config.business.name || "Roomify Studio",
-    tagline: "Turn 2D floor plans into photorealistic 3D renders and automate social publishing.",
-    businessName: config.business.name || "Roomify Studio",
+    brandTitle: config.business.name || "Panda Draft",
+    tagline: "Turn 2D floor plans into photorealistic 3D renders, browse the .glb Model Warehouse, and automate social publishing.",
+    businessName: config.business.name || "Panda Draft",
     address: config.business.address,
     registrationId: config.business.registrationId,
-    supportEmail: config.business.supportEmail || "hello@roomify.studio",
+    supportEmail: config.business.supportEmail || "hello@pandadraft.studio",
     copyrightLine: "",
     adminAlertEmail: config.alerts.adminEmail,
     footerLinks: DEFAULT_FOOTER_LINKS,

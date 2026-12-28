@@ -204,10 +204,10 @@ export default function Upload({ adminConfig, onComplete }: UploadProps) {
         </span>
         <div>
           <p className="heading-tight text-lg font-semibold text-ink">
-            Sign in with Puter to upload your floor plan
+            Sign in to upload your floor plan
           </p>
           <p className="mx-auto mt-1.5 max-w-sm text-sm leading-6 text-ink-muted">
-            Roomify stores your projects securely in your Puter workspace.
+            Panda Draft stores your projects securely in your account.
           </p>
         </div>
         <Button
@@ -216,7 +216,7 @@ export default function Upload({ adminConfig, onComplete }: UploadProps) {
           onClick={() => void signIn()}
           leftIcon={<Lock className="size-4" aria-hidden="true" />}
         >
-          Log In with Puter
+          Log In
         </Button>
       </div>
     );

@@ -18,21 +18,20 @@ import {
   User as UserIcon,
 } from "lucide-react";
 
-import type { AuthContext, DesignItem, HostingConfig } from "../../type";
+import type { AuthContext, DesignItem } from "../../type";
 import {
-  createProject,
-  deleteProject,
-  getProjectById,
-  updateProjectVisibility,
-} from "../../lib/puter.action";
+  deleteLocalDesign,
+  getLocalDesign,
+  saveLocalDesign,
+  updateLocalProjectVisibility,
+} from "../../lib/projects.client";
 import { generate3DView } from "../../lib/ai.action";
-import { getOrCreateHostingConfig, uploadImageToHosting } from "../../lib/puter.hosting";
 import { api } from "../lib/api";
 import Navbar from "../../components/Navbar";
 import Button from "../../components/ui/Button";
 
 export function meta() {
-  return [{ title: "Visualizer — Roomify" }];
+  return [{ title: "Visualizer — Panda Draft" }];
 }
 
 function formatDesignDate(timestamp: number): string {
@@ -69,7 +68,7 @@ function safeFileName(name: string, suffix: string): string {
     .replace(/[^a-z0-9-_]+/gi, "-")
     .replace(/^-+|-+$/g, "")
     .toLowerCase();
-  return `${base || "roomify-design"}-${suffix}.png`;
+  return `${base || "panda-draft-design"}-${suffix}.png`;
 }
 
 type StatusTone = "info" | "success" | "error";
@@ -94,9 +93,8 @@ export default function Visualizer() {
   const [status, setStatus] = useState<StatusMessage | null>(null);
   const [fatalError, setFatalError] = useState<string | null>(null);
 
-  const hostingRef = useRef<HostingConfig | null>(null);
   const renderStartedForRef = useRef<string | null>(null);
-  // Set when the route id maps to a Roomify API project (not legacy Puter KV).
+  // Set when the route id maps to a Panda Draft API project (not the local store).
   const apiProjectRef = useRef<string | null>(null);
 
   /* ---------------------------------------------------------------------- */
@@ -120,8 +118,8 @@ export default function Visualizer() {
     setIsLoading(true);
 
     void (async () => {
-      // Prefer the Roomify API (project history + social pipeline) and fall
-      // back to the legacy Puter KV catalog when the id isn't an API project.
+      // Prefer the Panda Draft API (project history + social pipeline) and fall
+      // back to the local client catalog when the id isn't an API project.
       let found: DesignItem | null = null;
       let apiProjectId: string | null = null;
       try {
@@ -139,7 +137,7 @@ export default function Visualizer() {
           isFeatured: project.isFeatured,
         };
       } catch {
-        found = await getProjectById(id);
+        found = getLocalDesign(id);
       }
       if (cancelled) return;
       apiProjectRef.current = apiProjectId;
@@ -152,31 +150,16 @@ export default function Visualizer() {
     };
   }, [id]);
 
-  /* ---------------------------------------------------------------------- */
-  /*  Ensure we have a Puter hosting subdomain for uploaded images          */
-  /* ---------------------------------------------------------------------- */
-
-  const ensureHosting = useCallback(async (): Promise<HostingConfig | null> => {
-    if (hostingRef.current) return hostingRef.current;
-    const hosting = await getOrCreateHostingConfig();
-    hostingRef.current = hosting;
-    return hosting;
-  }, []);
-
   /**
-   * Uploads a data-URL image to Puter hosting under `projects/<id>/` and
-   * returns its public URL, or `null` when hosting is unavailable. Used so
-   * project records stored in KV stay small (Puter caps KV values at 399 KB).
+   * Persists image data for a project when the API is offline. Images are
+   * kept as data URLs in the local client store unless already remote.
    */
   const hostImage = useCallback(
-    async (url: string, projectId: string, label: string): Promise<string | null> => {
+    async (url: string, _projectId: string, _label: string): Promise<string | null> => {
       if (!url.startsWith("data:")) return url;
-      const hosting = await ensureHosting();
-      if (!hosting) return null;
-      const uploaded = await uploadImageToHosting({ hosting, url, projectId, label });
-      return uploaded?.url ?? null;
+      return url;
     },
-    [ensureHosting],
+    [],
   );
 
   /* ---------------------------------------------------------------------- */
@@ -194,7 +177,7 @@ export default function Visualizer() {
         //    reference a URL instead of a multi-hundred-KB data URL.
         let hostedSource = current.sourceImage;
         if (current.sourceImage.startsWith("data:")) {
-          setStatus({ tone: "info", text: "Uploading floor plan to Roomify hosting…" });
+          setStatus({ tone: "info", text: "Preparing floor plan for render…" });
           const uploadedSource = await hostImage(current.sourceImage, current.id, "source");
           if (uploadedSource) hostedSource = uploadedSource;
         }
@@ -205,8 +188,8 @@ export default function Visualizer() {
           sourceImage: hostedSource,
         });
 
-        // 3. Upload the rendered image so the project is self-contained.
-        setStatus({ tone: "info", text: "Uploading renders to Roomify hosting…" });
+        // 3. Prepare the rendered image so the project is self-contained.
+        setStatus({ tone: "info", text: "Finalizing 3D render…" });
         let hostedRendered = renderedImage;
         if (renderedImage.startsWith("data:")) {
           const uploadedRendered = await hostImage(renderedImage, current.id, "rendered");
@@ -227,14 +210,14 @@ export default function Visualizer() {
               renderedImage: hostedRendered,
               status: "READY",
             })
-            .catch((error) => console.warn("Roomify: unable to save render to API", error));
+            .catch((error) => console.warn("Panda Draft: unable to save render to API", error));
         } else {
-          await createProject(updated);
+          saveLocalDesign(updated);
         }
         setProject(updated);
         setStatus({ tone: "success", text: "3D architectural render ready." });
       } catch (error) {
-        console.error("Roomify: 3D render failed", error);
+        console.error("Panda Draft: 3D render failed", error);
         setStatus({
           tone: "error",
           text:
@@ -294,9 +277,17 @@ export default function Visualizer() {
     setIsUpdatingVisibility(true);
     setStatus(null);
     try {
-      const updated = await updateProjectVisibility(project.id, {
-        isPublic: !project.isPublic,
-      });
+      let updated: DesignItem | null = null;
+      if (apiProjectRef.current) {
+        const { project: next } = await api.projects.update(apiProjectRef.current, { isPublic: !project.isPublic });
+        updated = {
+          ...project,
+          isPublic: next.isPublic,
+          isFeatured: next.isFeatured,
+        };
+      } else {
+        updated = updateLocalProjectVisibility(project.id, { isPublic: !project.isPublic });
+      }
       if (updated) {
         setProject(updated);
         setStatus({
@@ -309,7 +300,7 @@ export default function Visualizer() {
         setStatus({ tone: "error", text: "Unable to change project visibility." });
       }
     } catch (error) {
-      console.error("Roomify: visibility update failed", error);
+      console.error("Panda Draft: visibility update failed", error);
       setStatus({ tone: "error", text: "Unable to change project visibility." });
     } finally {
       setIsUpdatingVisibility(false);
@@ -330,7 +321,7 @@ export default function Visualizer() {
       await downloadImage(target, safeFileName(project.name, "3d-render"));
       setStatus({ tone: "success", text: "PNG export started." });
     } catch (error) {
-      console.error("Roomify: export failed", error);
+      console.error("Panda Draft: export failed", error);
       setStatus({ tone: "error", text: "Unable to export this render as a PNG." });
     } finally {
       setIsExporting(false);
@@ -365,7 +356,7 @@ export default function Visualizer() {
         // API delete removes the DB record and purges the 2D + 3D cloud files.
         await api.projects.remove(apiProjectRef.current);
       } else {
-        await deleteProject(project.id);
+        deleteLocalDesign(project.id);
       }
       navigate("/projects");
     } catch {
@@ -427,7 +418,7 @@ export default function Visualizer() {
         <p className="max-w-md text-sm leading-6 text-ink-muted">
           {isSignedIn
             ? "Only the owner of this project can view it."
-            : "Sign in with the owner's Puter account to view this project."}
+            : "Sign in with the owner's account to view this project."}
         </p>
         <Link to="/" className="mt-2">
           <Button variant="primary" size="sm">
@@ -449,7 +440,7 @@ export default function Visualizer() {
             <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-ink-muted">
               <span className="inline-flex items-center gap-1.5">
                 <UserIcon className="size-3.5" aria-hidden="true" />
-                {project.username ?? "Roomify Studio"}
+                {project.username ?? "Panda Draft"}
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <Calendar className="size-3.5" aria-hidden="true" />

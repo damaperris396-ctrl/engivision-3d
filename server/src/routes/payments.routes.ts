@@ -314,7 +314,7 @@ paymentsRouter.post("/checkout", optionalAuth, async (req, res) => {
         phone,
         amount,
         reference,
-        description: `${plan.name} — Roomify Studio`,
+        description: `${plan.name} — Panda Draft`,
         callbackUrl: webhookUrl,
       });
       await prisma.paymentTransaction.update({
@@ -350,7 +350,7 @@ paymentsRouter.post("/checkout", optionalAuth, async (req, res) => {
         amountMajor: paypalAmount,
         currency: paypalCurrency,
         reference,
-        description: `${plan.name} (${plan.interval}) — Roomify Studio`,
+        description: `${plan.name} (${plan.interval}) — Panda Draft`,
         returnUrl: `${callbackBase}${callbackBase.includes("?") ? "&" : "?"}paypal=return&reference=${reference}`,
         cancelUrl: `${callbackBase}${callbackBase.includes("?") ? "&" : "?"}paypal=cancel&reference=${reference}`,
       });

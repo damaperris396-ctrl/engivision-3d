@@ -58,16 +58,16 @@ export const QUEUE_NAMES = {
 export type QueueName = (typeof QUEUE_NAMES)[keyof typeof QUEUE_NAMES];
 
 export const CACHE_PREFIX = {
-  gallery: "roomify:cache:gallery:",
-  aiModels: "roomify:cache:aimodels",
-  platformDefs: "roomify:cache:platforms",
-  publicSettings: "roomify:cache:public-settings",
-  siteSettings: "roomify:cache:site-settings",
-  aiPresetsPublic: "roomify:cache:ai-presets-public",
-  paymentGateways: "roomify:cache:payment-gateways",
-  pricingPlans: "roomify:cache:pricing-plans",
-  blockedKeywords: "roomify:cache:blocked-keywords",
-  ipBlocks: "roomify:cache:ip-blocks",
+  gallery: "panda-draft:cache:gallery:",
+  aiModels: "panda-draft:cache:aimodels",
+  platformDefs: "panda-draft:cache:platforms",
+  publicSettings: "panda-draft:cache:public-settings",
+  siteSettings: "panda-draft:cache:site-settings",
+  aiPresetsPublic: "panda-draft:cache:ai-presets-public",
+  paymentGateways: "panda-draft:cache:payment-gateways",
+  pricingPlans: "panda-draft:cache:pricing-plans",
+  blockedKeywords: "panda-draft:cache:blocked-keywords",
+  ipBlocks: "panda-draft:cache:ip-blocks",
 } as const;
 
 export async function cacheGet<T>(key: string): Promise<T | null> {
@@ -139,7 +139,7 @@ export async function rateLimit(
   const redis = getRedis();
   if (!redis) return { allowed: true, remaining: max, retryAfterSeconds: 0 };
   try {
-    const bucket = `roomify:ratelimit:${key}:${Math.floor(Date.now() / (windowSeconds * 1000))}`;
+    const bucket = `panda-draft:ratelimit:${key}:${Math.floor(Date.now() / (windowSeconds * 1000))}`;
     const count = await redis.incr(bucket);
     if (count === 1) await redis.expire(bucket, windowSeconds);
     const remaining = Math.max(0, max - count);
@@ -157,7 +157,7 @@ export async function rateLimit(
 /*  Session store — opaque session ids in Redis (stateless across replicas)   */
 /* -------------------------------------------------------------------------- */
 
-const SESSION_PREFIX = "roomify:session:";
+const SESSION_PREFIX = "panda-draft:session:";
 
 export async function storeSession(sessionId: string, payload: unknown, ttlSeconds: number): Promise<void> {
   const redis = getRedis();
@@ -192,14 +192,14 @@ export async function deleteSession(sessionId: string): Promise<void> {
 
 /** Clears every session for a user (used on suspend / delete / admin force-logout). */
 export async function deleteUserSessions(userId: string): Promise<number> {
-  return cachePurge(`roomify:sessuser:${userId}:`);
+  return cachePurge(`panda-draft:sessuser:${userId}:`);
 }
 
 export async function registerUserSession(userId: string, sessionId: string, ttlSeconds: number): Promise<void> {
   const redis = getRedis();
   if (!redis) return;
   try {
-    await redis.set(`roomify:sessuser:${userId}:${sessionId}`, "1", "EX", ttlSeconds);
+    await redis.set(`panda-draft:sessuser:${userId}:${sessionId}`, "1", "EX", ttlSeconds);
   } catch {
     // ignore
   }

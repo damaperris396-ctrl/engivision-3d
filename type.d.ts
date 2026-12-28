@@ -1,8 +1,8 @@
 /**
- * Roomify — Global domain types.
+ * Panda Draft — Global domain types.
  *
  * Every cross-cutting data contract used by routes, components, and the
- * Puter-backed services lives here so the entire app shares one source of truth.
+ * API-backed services lives here so the entire app shares one source of truth.
  */
 
 /* -------------------------------------------------------------------------- */
@@ -10,7 +10,7 @@
 /* -------------------------------------------------------------------------- */
 
 export interface AuthState {
-  /** Whether the current visitor has an active session (Roomify account or Puter). */
+  /** Whether the current visitor has an active session (Panda Draft account). */
   isSignedIn: boolean;
   /** Display name / username of the signed-in user, or `null` when signed out. */
   username: string | null;
@@ -18,7 +18,7 @@ export interface AuthState {
   userId: string | null;
   /** Whether the signed-in user has been granted administrator privileges. */
   isAdmin: boolean;
-  /** Email of the signed-in Roomify account, when signed in via the API. */
+  /** Email of the signed-in Panda Draft account. */
   email?: string | null;
 }
 
@@ -29,13 +29,13 @@ export interface AuthState {
 export interface AuthContext extends AuthState {
   /** Re-read the current session from scratch and sync local state. */
   refreshAuth: () => Promise<boolean>;
-  /** Open the Puter sign-in flow. Resolves `true` when a session is active. */
+  /** Open the native email/password login page. */
   signIn: () => Promise<boolean>;
   /** End the current session and clear local auth state. */
   signOut: () => Promise<boolean>;
-  /** Log in with a Roomify Studio account (email + password). */
+  /** Log in with a Panda Draft account (email + password). */
   loginWithPassword?: (email: string, password: string) => Promise<boolean>;
-  /** Create a Roomify Studio account. */
+  /** Create a Panda Draft account. */
   registerWithPassword?: (email: string, password: string, name?: string) => Promise<boolean>;
 }
 
@@ -54,7 +54,7 @@ export interface DesignItem {
   renderedImage?: string;
   /** Unix epoch milliseconds (Date.now()) of creation or last update. */
   timestamp: number;
-  /** Puter user id of the owner. Absent on legacy or anonymous designs. */
+  /** Account id of the owner. Absent on legacy or anonymous designs. */
   ownerId?: string;
   /** Display name of the owner, used for attribution on public designs. */
   username?: string;
@@ -69,7 +69,7 @@ export interface DesignItem {
 /* -------------------------------------------------------------------------- */
 
 export interface AdminConfig {
-  /** Identifier of the Puter AI model used for renders (e.g. "gpt-image-1"). */
+  /** Identifier of the AI model used for renders (e.g. "gemini-2.5-flash-image-preview"). */
   aiModel: string;
   /** System prompt that steers the 2D-to-3D architectural transformation. */
   renderPrompt: string;
@@ -86,13 +86,12 @@ export interface AdminConfig {
 /* -------------------------------------------------------------------------- */
 
 /**
- * A file stored on Puter's cloud filesystem that backs a hosted Roomify build.
- * Mirrors a row in the project directory listing under the hosting folder.
+ * A file stored in Panda Draft's static hosting that backs a hosted build.
  */
 export interface HostedAsset {
-  /** File name as stored in Puter (e.g. "index.html", "assets/index-abc.js"). */
+  /** File name as stored (e.g. "index.html", "assets/index-abc.js"). */
   name: string;
-  /** Full Puter path of the file (e.g. "/Roomify/hosting/index.html"). */
+  /** Full path of the file (e.g. "/Panda Draft/hosting/index.html"). */
   path: string;
   /** Size of the file in bytes. */
   size: number;
@@ -103,17 +102,17 @@ export interface HostedAsset {
 }
 
 /**
- * Configuration describing a hosted Roomify static build.
- * Persisted as JSON via Puter's key-value store and editable from `/admin`.
+ * Configuration describing a hosted Panda Draft static build.
+ * Persisted as JSON and editable from `/admin`.
  */
 export interface HostingConfig {
   /** Whether static hosting is currently enabled. */
   enabled: boolean;
-  /** Puter subdomain slug the published build is served from (e.g. `roomify-abc123`). */
+  /** Hosting subdomain slug the published build is served from (e.g. `panda-draft-abc123`). */
   subdomain: string;
-  /** Public host derived from `subdomain` (e.g. `roomify-abc123.puter.site`). */
+  /** Public host derived from `subdomain`. */
   domain: string;
-  /** Directory prefix inside Puter's filesystem that holds the build output. */
+  /** Directory prefix holding the build output. */
   rootDirectory: string;
   /** Entry document served for every route (SPA fallback). */
   entryFile: string;

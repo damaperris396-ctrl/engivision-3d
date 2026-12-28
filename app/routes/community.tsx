@@ -8,8 +8,8 @@ import Button from "../../components/ui/Button";
 
 export function meta() {
   return [
-    { title: "Community — Roomify" },
-    { name: "description", content: "Browse public 2D-to-3D architectural transformations from the Roomify community." },
+    { title: "Community — Panda Draft" },
+    { name: "description", content: "Browse public 2D-to-3D architectural transformations from the Panda Draft community." },
   ];
 }
 
@@ -24,11 +24,11 @@ export default function Community() {
     setIsLoading(true);
     setError(null);
     try {
-      // Public community endpoint — works for signed-out visitors (no Puter).
+      // Public community endpoint — works for signed-out visitors (no third-party auth).
       const { projects: list } = await api.public.community({ pageSize: 48 });
       setProjects(list);
       try {
-        window.localStorage.setItem("roomify_public_gallery_v1", JSON.stringify(list));
+        window.localStorage.setItem("panda_draft_public_gallery_v1", JSON.stringify(list));
       } catch {
         // ignore storage failures
       }
@@ -36,7 +36,7 @@ export default function Community() {
       // Fall back to the last cached gallery when the server is offline (no 502 banner).
       if (isBackendUnavailable(err)) {
         try {
-          const raw = window.localStorage.getItem("roomify_public_gallery_v1");
+          const raw = window.localStorage.getItem("panda_draft_public_gallery_v1");
           if (raw) setProjects(JSON.parse(raw) as ApiProject[]);
           return;
         } catch {
@@ -84,7 +84,7 @@ export default function Community() {
               Real floor plans, reimagined in 3D
             </h1>
             <p className="mt-2 max-w-2xl text-sm leading-6 text-ink-muted">
-              Browse public 2D-to-3D transformations from the Roomify community. Love a look?
+              Browse public 2D-to-3D transformations from the Panda Draft community. Love a look?
               Remix the style on your own floor plan.
             </p>
           </div>

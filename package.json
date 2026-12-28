@@ -1,9 +1,9 @@
 {
-  "name": "roomify",
+  "name": "panda-draft",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "type": "module",
-  "description": "Roomify — AI-powered 2D-to-3D architectural visualization SaaS",
+  "description": "Panda Draft — AI-powered 2D-to-3D architectural visualization and 3D Model Warehouse",
   "scripts": {
     "dev": "react-router dev",
     "dev:all": "concurrently -k -n API,WEB -c cyan,magenta \"npm --prefix server run dev\" \"npm run dev\"",
@@ -23,7 +23,6 @@
   "dependencies": {
     "@fontsource-variable/inter": "^6.0.0",
     "@fontsource-variable/plus-jakarta-sans": "^6.0.0",
-    "@heyputer/puter.js": "^2.6.5",
     "@react-router/node": "^7.18.8",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",

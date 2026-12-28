@@ -119,7 +119,7 @@ export default function ProjectCard({ project, allowDelete, onDeleted, showRemix
             </Link>
             <p className="mt-1 flex items-center gap-1.5 text-xs text-ink-muted">
               <UserIcon className="size-3.5" aria-hidden="true" />
-              {project.user?.name ?? "Roomify Studio"}
+              {project.user?.name ?? "Panda Draft"}
             </p>
           </div>
 

@@ -23,18 +23,21 @@ export const config = {
   redisUrl: optional("REDIS_URL", "redis://localhost:6379"),
 
   jwtSecret: required("JWT_SECRET", "dev-insecure-secret-change-me"),
-  sessionCookieName: optional("SESSION_COOKIE_NAME", "roomify_session"),
+  sessionCookieName: optional("SESSION_COOKIE_NAME", "panda_draft_session"),
   sessionTtlDays: Number(optional("SESSION_TTL_DAYS", "7")),
   cookieDomain: optional("COOKIE_DOMAIN"),
+
+  // Permanently authorized Super Admin — always granted ADMIN role + /admin.
+  superAdminEmail: optional("SUPER_ADMIN_EMAIL", "damaperris396@gmail.com"),
 
   tokenEncryptionKey: optional("TOKEN_ENCRYPTION_KEY"),
 
   // Public business details used as defaults for the footer & legal pages
   // (the Admin Panel can override them via SiteSetting).
   business: {
-    name: optional("BUSINESS_NAME", "Roomify Studio"),
+    name: optional("BUSINESS_NAME", "Panda Draft"),
     address: optional("BUSINESS_ADDRESS", ""),
-    supportEmail: optional("SUPPORT_EMAIL", "hello@roomify.studio"),
+    supportEmail: optional("SUPPORT_EMAIL", "hello@pandadraft.studio"),
     registrationId: optional("BUSINESS_REGISTRATION_ID", ""),
   },
 
@@ -71,7 +74,7 @@ export const config = {
   storage: {
     endpoint: optional("S3_ENDPOINT", "https://s3.amazonaws.com"),
     region: optional("S3_REGION", "us-east-1"),
-    bucket: optional("S3_BUCKET", "roomify-media"),
+    bucket: optional("S3_BUCKET", "panda-draft-media"),
     accessKeyId: optional("S3_ACCESS_KEY_ID"),
     secretAccessKey: optional("S3_SECRET_ACCESS_KEY"),
     publicBaseUrl: optional("S3_PUBLIC_BASE_URL").replace(/\/+$/, ""),

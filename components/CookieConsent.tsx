@@ -9,7 +9,7 @@ export interface ConsentPreferences {
   analytics: boolean;
 }
 
-const STORAGE_KEY = "roomify_cookie_consent_v1";
+const STORAGE_KEY = "panda_draft_cookie_consent_v1";
 
 function loadConsent(): ConsentPreferences | null {
   if (typeof window === "undefined") return null;
@@ -30,7 +30,7 @@ function saveConsent(prefs: ConsentPreferences): void {
     // ignore storage failures
   }
   // Non-essential scripts only initialize once consent is explicitly granted.
-  window.dispatchEvent(new CustomEvent("roomify:consent", { detail: prefs }));
+  window.dispatchEvent(new CustomEvent("panda-draft:consent", { detail: prefs }));
   if (prefs.analytics) {
     // Placeholder hook: analytics would be initialized here, only with consent.
   }
@@ -49,7 +49,7 @@ export default function CookieConsent() {
   useEffect(() => {
     const existing = loadConsent();
     if (!existing) setVisible(true);
-    else window.dispatchEvent(new CustomEvent("roomify:consent", { detail: existing }));
+    else window.dispatchEvent(new CustomEvent("panda-draft:consent", { detail: existing }));
   }, []);
 
   if (!visible) return null;
@@ -85,7 +85,7 @@ export default function CookieConsent() {
             </div>
             <p className="mt-1.5 text-sm leading-6 text-ink-muted">
               We use strictly necessary cookies to keep you signed in. With your consent we may use
-              functional and analytics cookies to improve Roomify. Non-essential cookies stay off until you opt in.
+              functional and analytics cookies to improve Panda Draft. Non-essential cookies stay off until you opt in.
             </p>
 
             {customize ? (

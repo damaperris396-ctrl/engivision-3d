@@ -14,8 +14,12 @@ import {
 } from "lucide-react";
 
 import type { AdminConfig, AuthContext, DesignItem } from "../../type";
-import { DEFAULT_ADMIN_CONFIG, getAdminConfig, getProjects, createProject } from "../../lib/puter.action";
-import { getOrCreateHostingConfig, uploadImageToHosting } from "../../lib/puter.hosting";
+import {
+  DEFAULT_ADMIN_CONFIG,
+  getLocalAdminConfig,
+  getLocalDesigns,
+  saveLocalDesign,
+} from "../../lib/projects.client";
 import { DEFAULT_DESIGN_STYLE, DESIGN_STYLES, type DesignStyle } from "../../lib/constants";
 import { api, type ApiProject } from "../lib/api";
 import Navbar from "../../components/Navbar";
@@ -25,7 +29,7 @@ import Button from "../../components/ui/Button";
 
 export function meta() {
   return [
-    { title: "Roomify Studio — AI 2D-to-3D Architectural Visualization" },
+    { title: "Panda Draft Studio — AI 2D-to-3D Architectural Visualization" },
     {
       name: "description",
       content:
@@ -37,13 +41,9 @@ export function meta() {
 type GalleryFilter = "all" | "mine" | "featured";
 
 /**
- * Data URLs longer than this (~150 KB of raw image) are hosted on Puter
- * instead of being stored inline on the project record, keeping comfortably
- * under Puter KV's 399 KB per-value limit.
+ * Cache key for the public community gallery fallback.
  */
-const KV_INLINE_MAX_IMAGE_CHARS = 200_000;
-
-const PUBLIC_GALLERY_CACHE_KEY = "roomify_public_gallery_v1";
+const PUBLIC_GALLERY_CACHE_KEY = "panda_draft_public_gallery_v1";
 
 /** Maps an API project to the legacy DesignItem shape used by the home gallery. */
 function apiProjectToDesign(project: ApiProject): DesignItem {
@@ -126,18 +126,15 @@ export default function Home() {
 
   // Load the admin config and project catalog once on mount.
   // Signed-out visitors are served strictly from `/api/public/community`
-  // (localStorage fallback) — NEVER from Puter, which would open a modal.
+  // (localStorage fallback) — never from third-party storage.
   useEffect(() => {
     let cancelled = false;
 
     void (async () => {
-      // 1. Admin config only matters when signed in (Puter-backed).
+      // 1. Signed-in accounts get their local catalog + admin config.
       if (isSignedIn) {
-        const config = await getAdminConfig().catch(() => DEFAULT_ADMIN_CONFIG);
-        const catalog = await getProjects().catch(() => [] as DesignItem[]);
-        if (cancelled) return;
-        setAdminConfig(config);
-        setDesigns(catalog);
+        setAdminConfig(getLocalAdminConfig());
+        setDesigns(getLocalDesigns());
         setIsLoadingDesigns(false);
         return;
       }
@@ -181,23 +178,7 @@ export default function Home() {
   const handleUploadComplete = useCallback(
     async (base64DataUrl: string, fileName: string) => {
       const id = createDesignId();
-
-      // Large floor plans are uploaded to Puter hosting first: Puter KV values
-      // are capped at 399 KB, so a multi-hundred-KB image cannot be stored
-      // inline on the project record.
-      let sourceImage = base64DataUrl;
-      if (base64DataUrl.length > KV_INLINE_MAX_IMAGE_CHARS) {
-        const hosting = await getOrCreateHostingConfig();
-        if (hosting) {
-          const uploaded = await uploadImageToHosting({
-            hosting,
-            url: base64DataUrl,
-            projectId: id,
-            label: "source",
-          });
-          if (uploaded) sourceImage = uploaded.url;
-        }
-      }
+      const sourceImage = base64DataUrl;
 
       const design: DesignItem = {
         id,
@@ -210,9 +191,9 @@ export default function Home() {
         isFeatured: false,
       };
 
-      // Best-effort: mirror the build into the Roomify API so it appears in
-      // My Projects and can feed the social video pipeline. The Puter KV copy
-      // below keeps the legacy Studio routes working when the API is offline.
+      // Best-effort: mirror the build into the Panda Draft API so it appears in
+      // My Projects and can feed the social video pipeline. The local store
+      // below keeps the studio routes working when the API is offline.
       let apiProjectId: string | null = null;
       if (isSignedIn) {
         try {
@@ -230,7 +211,7 @@ export default function Home() {
       }
 
       setDesigns((current) => [design, ...current.filter((item) => item.id !== id)]);
-      await createProject(design);
+      saveLocalDesign(design);
       navigate(apiProjectId ? `/visualizer/${apiProjectId}` : `/visualizer/${id}`);
     },
     [navigate, userId, username, isSignedIn, style, lighting],
@@ -280,16 +261,16 @@ export default function Home() {
             <div className="mx-auto max-w-3xl text-center">
               <span className="brand-pill">
                 <Sparkles className="size-3.5" aria-hidden="true" />
-                ROOMIFY STUDIO 2.0
+                PANDA DRAFT STUDIO 2.0
               </span>
 
               <h1 className="heading-tight mt-5 text-4xl font-bold text-ink sm:text-5xl lg:text-6xl">
-                Transform 2D Floor Plans into{" "}
-                <span className="text-brand">Photorealistic 3D Renders</span>
+              Transform 2D Floor Plans into{" "}
+              <span className="text-brand">Photorealistic 3D Renders</span>
               </h1>
 
               <p className="mx-auto mt-5 max-w-2xl text-base leading-7 text-ink-muted sm:text-lg">
-                Upload a blueprint or sketch and Roomify&apos;s AI rebuilds it as a
+              Upload a blueprint or sketch and Panda Draft&apos;s AI rebuilds it as a
                 fully furnished, top-down 3D architectural visualization — exact
                 geometry preserved, labels removed, studio lighting applied.
               </p>
@@ -329,7 +310,7 @@ export default function Home() {
                   <div>
                     <p className="micro-label text-warning">Maintenance Mode</p>
                     <p className="heading-tight mt-2 text-xl font-semibold text-ink">
-                      Roomify is undergoing scheduled maintenance
+                      Panda Draft is undergoing scheduled maintenance
                     </p>
                     <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-ink-muted">
                       New uploads and renders are paused while we upgrade the studio.
@@ -366,7 +347,7 @@ export default function Home() {
                   Community Projects
                 </h2>
                 <p className="mt-1.5 text-sm leading-6 text-ink-muted">
-                  Explore architectural visualizations rendered by the Roomify community.
+                  Explore architectural visualizations rendered by the Panda Draft community.
                 </p>
               </div>
 
@@ -430,7 +411,7 @@ export default function Home() {
                   </p>
                   <p className="max-w-md text-sm leading-6 text-ink-muted">
                     {filter === "mine" && !isSignedIn
-                      ? "Log in with Puter to upload floor plans and keep your renders in one place."
+                      ? "Log in with your Panda Draft account to upload floor plans and keep your renders in one place."
                       : filter === "featured"
                         ? "Featured designs will appear here once an administrator pins them."
                         : "Be the first to transform a 2D floor plan into a photorealistic 3D render."}
@@ -535,7 +516,7 @@ function ProjectCard({ design }: { design: DesignItem }) {
           </h3>
           <p className="mt-1 flex items-center gap-1.5 text-xs text-ink-muted">
             <UserIcon className="size-3.5" aria-hidden="true" />
-            {design.username ?? "Roomify Studio"}
+            {design.username ?? "Panda Draft"}
           </p>
         </div>
 

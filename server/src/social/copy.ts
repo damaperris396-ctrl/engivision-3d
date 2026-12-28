@@ -22,7 +22,7 @@ const BASE_HASHTAGS = [
   "#architecturalvisualization",
   "#homedesign",
   "#beforeandafter",
-  "#roomify",
+  "#pandadraft",
   "#aidesign",
   "#realestatevisuals",
 ];
@@ -74,7 +74,7 @@ export async function generateCaptionCopy(input: { projectName: string; style: s
 
 async function tryLlmCopy(input: { projectName: string; style: string }): Promise<CaptionCopy | null> {
   const { geminiApiKey, openaiApiKey } = config.ai;
-  const prompt = `You are a short-form social media copywriter for an architecture visualization SaaS called Roomify Studio 2.0.
+  const prompt = `You are a short-form social media copywriter for an architecture visualization SaaS called Panda Draft Studio 2.0.
 Create copy for a 9:16 before/after video showing a 2D floor plan transforming into a photorealistic top-down 3D render.
 Project name: "${input.projectName}". Interior style filter: "${input.style}".
 Return strict JSON: { "title": string (<= 60 chars), "hook": string (<= 70 chars), "voiceover": string (<= 45 words), "hashtags": string[] (12-18 tags, no spaces, each starting with #) }.`;
@@ -178,7 +178,7 @@ export function classifyComment(text: string): CommentClass {
 }
 
 const DEFAULT_GUIDELINES = `Be warm, concise (max 2 sentences), and helpful. ` +
-  `Never make up concrete prices. For pricing/tool questions, invite them to try Roomify Studio 2.0 via the link in bio. ` +
+  `Never make up concrete prices. For pricing/tool questions, invite them to try Panda Draft Studio 2.0 via the link in bio. ` +
   `For design questions, give one practical tip and mention the style used. Avoid emojis, hashtags, links and hype.`;
 
 export async function generateCommentReply(input: {
@@ -192,9 +192,9 @@ export async function generateCommentReply(input: {
 
   switch (input.classification) {
     case "PRICING":
-      return "Great question — Roomify Studio 2.0 has rotating plans; the quickest way to see what fits is the link in our bio. Happy to help if anything is unclear!";
+      return "Great question — Panda Draft Studio 2.0 has rotating plans; the quickest way to see what fits is the link in our bio. Happy to help if anything is unclear!";
     case "QUESTION":
-      return "You can upload any 2D floor plan into Roomify Studio 2.0 and it rebuilds the room in 3D — everything you need is in the link in our bio.";
+      return "You can upload any 2D floor plan into Panda Draft Studio 2.0 and it rebuilds the room in 3D — everything you need is in the link in our bio.";
     case "COMPLIMENT":
       return "Thank you so much — that means a lot! More 2D-to-3D transformations are coming soon.";
     default:
@@ -204,7 +204,7 @@ export async function generateCommentReply(input: {
 
 async function tryLlmReply(input: { comment: string; classification: CommentClass }, guidelines: string): Promise<string | null> {
   const { geminiApiKey, openaiApiKey } = config.ai;
-  const prompt = `You reply to social media comments for Roomify Studio 2.0 (2D floor plan -> photorealistic 3D render).
+  const prompt = `You reply to social media comments for Panda Draft Studio 2.0 (2D floor plan -> photorealistic 3D render).
 Guidelines: ${guidelines}
 Comment (${input.classification}): "${input.comment}"
 Return only the reply text.`;

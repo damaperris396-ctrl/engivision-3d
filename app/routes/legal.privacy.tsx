@@ -2,7 +2,7 @@ import LegalLayout from "../../components/LegalLayout";
 import { BUSINESS } from "../lib/business";
 
 export function meta() {
-  return [{ title: "Privacy Policy — Roomify" }];
+  return [{ title: "Privacy Policy — Panda Draft" }];
 }
 
 export default function PrivacyPolicy() {
@@ -11,7 +11,7 @@ export default function PrivacyPolicy() {
       <section>
         <h2 className="heading-tight text-lg font-semibold text-ink">1. Overview</h2>
         <p>
-          {BUSINESS.name} (&ldquo;we&rdquo;, &ldquo;us&rdquo;) operates Roomify Studio 2.0. This policy explains what
+          {BUSINESS.name} (&ldquo;we&rdquo;, &ldquo;us&rdquo;) operates Panda Draft Studio 2.0. This policy explains what
           personal data we collect, why, how long we keep it, and the rights you have. We follow data-minimisation
           principles and collect only what is necessary to run the service.
         </p>
@@ -36,7 +36,7 @@ export default function PrivacyPolicy() {
       <section>
         <h2 className="heading-tight text-lg font-semibold text-ink">4. Third-party processors</h2>
         <p>
-          We share data only with processors that help us operate Roomify: cloud hosting and object storage, database
+          We share data only with processors that help us operate Panda Draft: cloud hosting and object storage, database
           and Redis infrastructure, AI model providers for render generation, and the social platforms you choose to
           connect. A current list is available on request.
         </p>
@@ -59,7 +59,7 @@ export default function PrivacyPolicy() {
       <section>
         <h2 className="heading-tight text-lg font-semibold text-ink">7. Children&rsquo;s privacy</h2>
         <p>
-          Roomify is not directed to children under 13 (16 in the EU/UK). Accounts require age confirmation, and users
+          Panda Draft is not directed to children under 13 (16 in the EU/UK). Accounts require age confirmation, and users
           under the applicable age require verifiable parental consent.
         </p>
       </section>

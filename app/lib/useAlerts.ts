@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { api, isBackendUnavailable, type ApiSystemAlert } from "./api";
 
-const ALERTS_EVENT = "roomify:alerts-changed";
+const ALERTS_EVENT = "panda-draft:alerts-changed";
 const POLL_INTERVAL_MS = 15_000;
 
 /**

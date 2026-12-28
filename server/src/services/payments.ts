@@ -340,7 +340,7 @@ export async function createPaypalOrder(input: {
       payment_source: {
         paypal: {
           experience_context: {
-            brand_name: "Roomify Studio",
+            brand_name: "Panda Draft",
             user_action: "PAY_NOW",
             return_url: input.returnUrl,
             cancel_url: input.cancelUrl,

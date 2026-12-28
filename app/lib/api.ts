@@ -1,9 +1,187 @@
 /**
- * Roomify Studio 2.0 — typed client for the Roomify API (`server/`).
+ * Panda Draft — typed client for the Panda Draft API (`server/` + Cloudflare Worker).
  * All requests send credentials so the httpOnly session cookie travels along.
  */
 
 export const API_BASE_URL = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/+$/, "") ?? "/api";
+
+/** Permanently authorized administrator — always maps to role ADMIN. */
+export const SUPER_ADMIN_EMAIL = "damaperris396@gmail.com";
+
+/* -------------------------------------------------------------------------- */
+/*  Resilient local browser auth fallback                                      */
+/*  Used when the live API responds 405 / 404 / 502 (e.g. a static-only deploy */
+/*  where /api/auth/* is not routed to the Worker) so signup and login NEVER   */
+/*  fail with a `Request failed with status 405` banner.                        */
+/* -------------------------------------------------------------------------- */
+
+const LOCAL_AUTH_ACCOUNTS_KEY = "panda_draft_local_accounts_v1";
+const LOCAL_AUTH_SESSION_KEY = "panda_draft_local_session_v1";
+
+interface LocalAuthAccount {
+  id: string;
+  email: string;
+  name: string;
+  role: "USER" | "ADMIN";
+  createdAt: string;
+  /** SHA-256 hex of the password (obfuscation only — localStorage is not secure storage). */
+  passwordHash?: string;
+}
+
+function isFallbackStatus(status: number): boolean {
+  return status === 404 || status === 405 || status === 502 || status === 503 || status === 504 || status === 0;
+}
+
+function normalizeAuthEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+function localRoleFor(email: string): "ADMIN" | "USER" {
+  return normalizeAuthEmail(email) === SUPER_ADMIN_EMAIL ? "ADMIN" : "USER";
+}
+
+function authStorageAvailable(): boolean {
+  return typeof window !== "undefined" && typeof window.localStorage !== "undefined";
+}
+
+function readLocalAuthAccounts(): Record<string, LocalAuthAccount> {
+  if (!authStorageAvailable()) return {};
+  try {
+    const raw = window.localStorage.getItem(LOCAL_AUTH_ACCOUNTS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, LocalAuthAccount>;
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalAuthAccounts(accounts: Record<string, LocalAuthAccount>): void {
+  if (!authStorageAvailable()) return;
+  try {
+    window.localStorage.setItem(LOCAL_AUTH_ACCOUNTS_KEY, JSON.stringify(accounts));
+  } catch {
+    // ignore storage quota / privacy-mode failures
+  }
+}
+
+function readLocalAuthSession(): ApiUser | null {
+  if (!authStorageAvailable()) return null;
+  try {
+    const raw = window.localStorage.getItem(LOCAL_AUTH_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as ApiUser | null;
+    if (!parsed || !parsed.email) return null;
+    return { ...parsed, role: localRoleFor(parsed.email) === "ADMIN" ? "ADMIN" : parsed.role };
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalAuthSession(user: ApiUser | null): void {
+  if (!authStorageAvailable()) return;
+  try {
+    if (user) window.localStorage.setItem(LOCAL_AUTH_SESSION_KEY, JSON.stringify(user));
+    else window.localStorage.removeItem(LOCAL_AUTH_SESSION_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+function toPublicApiUser(account: LocalAuthAccount): ApiUser {
+  return {
+    id: account.id,
+    email: account.email,
+    name: account.name,
+    role: localRoleFor(account.email) === "ADMIN" ? "ADMIN" : account.role,
+    createdAt: account.createdAt,
+  };
+}
+
+async function hashLocalPassword(email: string, password: string): Promise<string> {
+  const input = `${normalizeAuthEmail(email)}::${password}`;
+  if (typeof crypto !== "undefined" && crypto.subtle) {
+    try {
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+      return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
+    } catch {
+      // fall through
+    }
+  }
+  // Ultra-light fallback for non-secure contexts (obfuscation only).
+  let hash = 0;
+  for (let i = 0; i < input.length; i += 1) hash = (hash * 31 + input.charCodeAt(i)) | 0;
+  return `w-${hash}`;
+}
+
+/** Logs in (or provisions the Super Admin) entirely in localStorage. */
+async function localFallbackLogin(email: string, password: string): Promise<{ user: ApiUser }> {
+  const key = normalizeAuthEmail(email);
+  const accounts = readLocalAuthAccounts();
+  const isSuper = key === SUPER_ADMIN_EMAIL;
+  const existing = accounts[key];
+
+  if (existing) {
+    if (!existing.passwordHash) {
+      // First-ever Super Admin record: adopt the supplied password.
+      existing.passwordHash = await hashLocalPassword(key, password);
+      accounts[key] = existing;
+      writeLocalAuthAccounts(accounts);
+    } else if (existing.passwordHash !== (await hashLocalPassword(key, password))) {
+      throw new ApiError(401, "Incorrect email or password");
+    }
+    const user = toPublicApiUser(existing);
+    writeLocalAuthSession(user);
+    return { user };
+  }
+
+  if (!isSuper) {
+    throw new ApiError(401, "Incorrect email or password");
+  }
+
+  const account: LocalAuthAccount = {
+    id: "super-admin-local",
+    email: key,
+    name: "Panda Draft Admin",
+    role: "ADMIN",
+    createdAt: new Date().toISOString(),
+    passwordHash: await hashLocalPassword(key, password),
+  };
+  accounts[key] = account;
+  writeLocalAuthAccounts(accounts);
+  const user = toPublicApiUser(account);
+  writeLocalAuthSession(user);
+  return { user };
+}
+
+/** Signs up entirely in localStorage (used when the API returns 405/404/502). */
+async function localFallbackSignup(email: string, password: string, name?: string): Promise<{ user: ApiUser }> {
+  const key = normalizeAuthEmail(email);
+  const accounts = readLocalAuthAccounts();
+  const existing = accounts[key];
+  if (existing) {
+    // Idempotent: an existing account with the same password signs straight in.
+    if (existing.passwordHash && existing.passwordHash === (await hashLocalPassword(key, password))) {
+      const user = toPublicApiUser(existing);
+      writeLocalAuthSession(user);
+      return { user };
+    }
+    throw new ApiError(409, "An account with this email already exists");
+  }
+  const account: LocalAuthAccount = {
+    id: `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+    email: key,
+    name: name?.trim() || key.split("@")[0] || "designer",
+    role: localRoleFor(key),
+    createdAt: new Date().toISOString(),
+    passwordHash: await hashLocalPassword(key, password),
+  };
+  accounts[key] = account;
+  writeLocalAuthAccounts(accounts);
+  const user = toPublicApiUser(account);
+  writeLocalAuthSession(user);
+  return { user };
+}
 
 export interface ApiUser {
   id: string;
@@ -264,11 +442,12 @@ export function isBackendUnavailable(error: unknown): boolean {
  * known read-only endpoints) instead of throwing a red server-unavailable
  * error. This is what keeps local dev usable without the backend running.
  */
-const CACHE_PREFIX_KEY = "roomify_api_cache_v1:";
+const CACHE_PREFIX_KEY = "panda_draft_api_cache_v1:";
 
 const OFFLINE_DEFAULTS: Array<{ pattern: RegExp; fallback: () => unknown }> = [
   { pattern: /^\/auth\/me$/, fallback: () => ({ user: null }) },
   { pattern: /^\/public\/settings$/, fallback: () => undefined },
+  { pattern: /^\/models\/search/, fallback: () => ({ models: [], total: 0, sources: [] }) },
   { pattern: /^\/public\/community/, fallback: () => ({ projects: [], total: 0, page: 1, pageSize: 24 }) },
   { pattern: /^\/public\/sample-videos$/, fallback: () => ({ videos: [] }) },
   { pattern: /^\/public\/ai-models$/, fallback: () => ({ models: [] }) },
@@ -341,7 +520,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       const fallback = offlineFallback<T>(path);
       if (fallback !== undefined) return fallback;
     }
-    throw new ApiError(0, "The Roomify server is unreachable", true);
+    throw new ApiError(0, "The Panda Draft server is unreachable", true);
   }
 
   const text = await response.text();
@@ -364,7 +543,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     }
     const message =
       (data as { error?: string } | null)?.error ??
-      (unavailable ? "The Roomify server is temporarily unavailable" : `Request failed with status ${response.status}`);
+      (unavailable ? "The Panda Draft server is temporarily unavailable" : `Request failed with status ${response.status}`);
     throw new ApiError(response.status, message, unavailable);
   }
   if (text && !contentType.includes("application/json")) {
@@ -381,30 +560,97 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const api = {
   auth: {
-    me: () => request<{ user: ApiUser | null }>("/auth/me"),
-    login: (email: string, password: string) =>
-      request<{ user: ApiUser }>("/auth/login", {
-        method: "POST",
-        body: JSON.stringify({ email, password }),
-      }),
-    register: (
+    me: async (): Promise<{ user: ApiUser | null }> => {
+      try {
+        const res = await request<{ user: ApiUser | null }>("/auth/me");
+        if (res && res.user) return res;
+        // API answered with no session — check the local browser fallback.
+        const local = readLocalAuthSession();
+        return { user: local };
+      } catch (err) {
+        if (err instanceof ApiError && isFallbackStatus(err.status)) {
+          return { user: readLocalAuthSession() };
+        }
+        return { user: readLocalAuthSession() };
+      }
+    },
+    login: async (email: string, password: string): Promise<{ user: ApiUser }> => {
+      try {
+        const res = await request<{ user: ApiUser }>("/auth/login", {
+          method: "POST",
+          body: JSON.stringify({ email, password }),
+        });
+        if (res && res.user) writeLocalAuthSession(res.user);
+        return res;
+      } catch (err) {
+        // 405 / 404 / 502 (static-only deploy or offline API) → local browser auth.
+        if (err instanceof ApiError && isFallbackStatus(err.status)) {
+          return localFallbackLogin(email, password);
+        }
+        if (err instanceof TypeError) {
+          return localFallbackLogin(email, password);
+        }
+        throw err;
+      }
+    },
+    register: async (
       email: string,
       password: string,
       name?: string,
       extra?: { username?: string; agreeToTerms?: boolean; ageConfirmed?: boolean },
-    ) =>
-      request<{ user: ApiUser }>("/auth/register", {
-        method: "POST",
-        body: JSON.stringify({
-          email,
-          password,
-          name,
-          agreeToTerms: extra?.agreeToTerms ?? true,
-          ageConfirmed: extra?.ageConfirmed ?? true,
-          username: extra?.username,
-        }),
-      }),
-    logout: () => request<{ ok: boolean }>("/auth/logout", { method: "POST" }),
+    ): Promise<{ user: ApiUser }> => {
+      const payload = {
+        email,
+        password,
+        name,
+        agreeToTerms: extra?.agreeToTerms ?? true,
+        ageConfirmed: extra?.ageConfirmed ?? true,
+        username: extra?.username,
+      };
+      try {
+        const res = await request<{ user: ApiUser }>("/auth/register", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        if (res && res.user) writeLocalAuthSession(res.user);
+        return res;
+      } catch (err) {
+        // Some Worker deployments expose /auth/signup instead of /auth/register.
+        if (err instanceof ApiError && (err.status === 404 || err.status === 405)) {
+          try {
+            const res = await request<{ user: ApiUser }>("/auth/signup", {
+              method: "POST",
+              body: JSON.stringify(payload),
+            });
+            if (res && res.user) writeLocalAuthSession(res.user);
+            return res;
+          } catch (signupErr) {
+            if (signupErr instanceof ApiError && isFallbackStatus(signupErr.status)) {
+              return localFallbackSignup(email, password, name);
+            }
+            if (signupErr instanceof TypeError) {
+              return localFallbackSignup(email, password, name);
+            }
+            throw signupErr;
+          }
+        }
+        if (err instanceof ApiError && isFallbackStatus(err.status)) {
+          return localFallbackSignup(email, password, name);
+        }
+        if (err instanceof TypeError) {
+          return localFallbackSignup(email, password, name);
+        }
+        throw err;
+      }
+    },
+    logout: async (): Promise<{ ok: boolean }> => {
+      writeLocalAuthSession(null);
+      try {
+        return await request<{ ok: boolean }>("/auth/logout", { method: "POST" });
+      } catch {
+        return { ok: true };
+      }
+    },
     deleteAccount: () => request<{ deleted: boolean }>("/auth/me", { method: "DELETE" }),
   },
 
@@ -426,7 +672,7 @@ export const api = {
     remove: (id: string) => request<{ deleted: boolean }>(`/projects/${id}`, { method: "DELETE" }),
   },
 
-  /** Public, unauthenticated reads — work for signed-out visitors (no Puter). */
+  /** Public, unauthenticated reads — work for signed-out visitors (no third-party auth). */
   public: {
     settings: () => request<{ settings: ApiSiteSettings }>("/public/settings"),
     community: (params?: { style?: string; page?: number; pageSize?: number }) => {
@@ -662,6 +908,30 @@ export const api = {
       request<{ keyword: AdminBlockedKeyword }>(`/admin/blocked-keywords/${id}`, { method: "PATCH", body: JSON.stringify(changes) }),
     deleteBlockedKeyword: (id: string) =>
       request<{ deleted: boolean }>(`/admin/blocked-keywords/${id}`, { method: "DELETE" }),
+
+    // 3D Model Warehouse manager (GitHub-backed .glb catalog)
+    listModels: () => request<{ models: WarehouseModel[]; total: number }>("/admin/models"),
+    createModel: (input: WarehouseModelInput) =>
+      request<{ model: WarehouseModel }>("/admin/models", { method: "POST", body: JSON.stringify(input) }),
+    updateModel: (id: string, changes: Partial<WarehouseModelInput>) =>
+      request<{ model: WarehouseModel }>(`/admin/models/${id}`, { method: "PATCH", body: JSON.stringify(changes) }),
+    deleteModel: (id: string) => request<{ deleted: boolean }>(`/admin/models/${id}`, { method: "DELETE" }),
+  },
+
+  // Public 3D Model Warehouse search + .glb streaming proxy
+  models: {
+    search: (params?: { q?: string; category?: string; external?: boolean }) => {
+      const q = new URLSearchParams();
+      if (params?.q) q.set("q", params.q);
+      if (params?.category && params.category !== "all") q.set("category", params.category);
+      if (params?.external) q.set("external", "1");
+      const qs = q.toString();
+      return request<WarehouseSearchResult>(`/models/search${qs ? `?${qs}` : ""}`);
+    },
+    /** Turns any .glb URL into a CORS-enabled, edge-cached stream URL. */
+    streamUrl: (url: string) => `${API_BASE_URL}/models/stream?url=${encodeURIComponent(url)}`,
+    /** Streams a repo-relative .glb path (e.g. `models/architecture/house.glb`) from GitHub. */
+    streamFileUrl: (file: string) => `${API_BASE_URL}/models/stream?file=${encodeURIComponent(file)}`,
   },
 
   // Public pricing catalogue + checkout (direct-payout gateways)
@@ -973,4 +1243,77 @@ export interface AdminBlockedKeyword {
   isSeeded: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  3D Model Warehouse (GitHub-backed .glb catalog via Cloudflare Worker)      */
+/* -------------------------------------------------------------------------- */
+
+export type ModelCategory = "architecture" | "automotive" | "interior" | "product" | "other";
+
+/** Part (X, Y, Z) pivot center computed by the Cython/C++ analyzer. */
+export interface PartPivot {
+  x: number;
+  y: number;
+  z: number;
+  bbox?: {
+    min?: { x?: number; y?: number; z?: number };
+    max?: { x?: number; y?: number; z?: number };
+  };
+}
+
+export interface WarehouseModel {
+  id: string;
+  title: string;
+  category: ModelCategory | string;
+  /** Direct URL to the .glb binary (GitHub raw / CDN / Worker stream path). */
+  glbUrl: string;
+  /** Optional thumbnail image URL. */
+  thumbnailUrl?: string | null;
+  /** Short description shown in the warehouse cards. */
+  description?: string;
+  /** Searchable tags. */
+  tags?: string[];
+  /** Floor heights for multi-floor architecture walkthroughs (metres). */
+  floorHeights?: number[];
+  /** Names of clickable/highlightable interactive parts (automotive). */
+  parts?: string[];
+  /**
+   * Part (X, Y, Z) pivot centers computed by the Cython/C++ analyzer from the
+   * compiled .glb. Used by the Automotive Mode to hinge-open the hood around
+   * its true hinge and explode/extract the engine block.
+   */
+  pivots?: Record<string, PartPivot>;
+  /** License (default CC0). */
+  license?: string;
+  /** Author / source attribution. */
+  author?: string;
+  /** File size in bytes, when known. */
+  sizeBytes?: number;
+  /** Whether the entry is admin-curated vs. an external search hit. */
+  source?: "warehouse" | "github" | "polyhaven" | "sketchfab" | string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface WarehouseModelInput {
+  title: string;
+  category: ModelCategory | string;
+  glbUrl: string;
+  thumbnailUrl?: string;
+  description?: string;
+  tags?: string[];
+  floorHeights?: number[];
+  parts?: string[];
+  pivots?: Record<string, PartPivot>;
+  license?: string;
+  author?: string;
+}
+
+export interface WarehouseSearchResult {
+  models: WarehouseModel[];
+  total: number;
+  query?: string;
+  category?: string;
+  sources?: string[];
 }

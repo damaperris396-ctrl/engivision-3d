@@ -24,11 +24,11 @@ import Button from "../../components/ui/Button";
 
 export function meta() {
   return [
-    { title: "Pricing & Plans — Roomify Studio 2.0" },
+    { title: "Pricing & Plans — Panda Draft Studio 2.0" },
     {
       name: "description",
       content:
-        "Choose a Roomify Studio 2.0 plan. Pay directly via Paystack, M-Pesa STK Push, PayPal or a custom gateway — your subscription upgrades automatically.",
+        "Choose a Panda Draft Studio 2.0 plan. Pay directly via Paystack, M-Pesa STK Push, PayPal or a custom gateway — your subscription upgrades automatically.",
     },
   ];
 }
@@ -313,7 +313,7 @@ export default function PricingRoute() {
                       <span className="status-pill border-brand/30 bg-brand-soft text-brand">Starter</span>
                     ) : null}
                   </div>
-                  <p className="mt-1 min-h-[40px] text-xs leading-5 text-ink-muted">{plan.description || "Roomify Studio subscription."}</p>
+                  <p className="mt-1 min-h-[40px] text-xs leading-5 text-ink-muted">{plan.description || "Panda Draft Studio subscription."}</p>
 
                   <div className="mt-4">
                     <p className="heading-tight text-3xl font-semibold tabular-nums text-ink">

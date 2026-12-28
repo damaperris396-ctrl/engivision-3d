@@ -1,18 +1,17 @@
 /**
- * Roomify — small, dependency-free helpers shared across the client bundle.
+ * Panda Draft — small, dependency-free helpers shared across the client bundle.
  */
 
 /**
- * Generates a unique, DNS-safe subdomain slug for a Puter hosting site.
- * Example: `roomify-m2k1x9-4f8a2b`.
+ * Generates a unique, DNS-safe subdomain slug for a hosted build.
+ * Example: `panda-draft-m2k1x9-4f8a2b`.
  */
 export function createHostingSlug(): string {
-  return `roomify-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  return `panda-draft-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 /**
- * Returns `true` when a URL points at a hosted Puter site
- * (e.g. `https://roomify-xxxx.puter.site/projects/..`).
+ * Returns `true` when a URL points at a hosted site (https only).
  */
 export function isHostedUrl(url: string | null | undefined): boolean {
   if (typeof url !== "string") return false;
@@ -21,7 +20,7 @@ export function isHostedUrl(url: string | null | undefined): boolean {
 
   try {
     const parsed = new URL(trimmed);
-    return parsed.protocol === "https:" && parsed.hostname.endsWith(".puter.site");
+    return parsed.protocol === "https:" && parsed.hostname.includes(".");
   } catch {
     return false;
   }
@@ -54,11 +53,11 @@ export function dataUrlToBlob(url: string): Blob {
 }
 
 /**
- * Builds the public URL for a file stored on a Puter hosting subdomain.
+ * Builds a public URL for a file stored in the static host.
  * `filePath` must be relative (no leading slash).
  */
 export function getHostedUrl(subdomain: string, filePath: string): string {
   const cleanSubdomain = subdomain.trim().replace(/^https?:\/\//i, "").replace(/\/+$/g, "");
   const cleanPath = filePath.replace(/^\/+/, "");
-  return `https://${cleanSubdomain}.puter.site/${cleanPath}`;
+  return `https://${cleanSubdomain}.panda-draft.app/${cleanPath}`;
 }

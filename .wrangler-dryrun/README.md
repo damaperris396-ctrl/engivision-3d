@@ -1,0 +1,1 @@
+This folder contains the built output assets for the worker "engivision-3d" generated at 2026-12-28T21:41:17.181Z.

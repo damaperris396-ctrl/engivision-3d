@@ -40,7 +40,7 @@ const SIZE_CLASSES: Record<ButtonSize, string> = {
 };
 
 /**
- * Roomify's foundational button. Indigo/Slate by default with semantic
+ * Panda Draft's foundational button. Indigo/Slate by default with semantic
  * variants for secondary, tertiary, and destructive actions.
  */
 export default function Button({

@@ -1,15 +1,15 @@
 import { api, type ApiSiteSettings } from "./api";
 import { BUSINESS } from "./business";
 
-const SITE_SETTINGS_CACHE_KEY = "roomify_site_settings_v1";
+const SITE_SETTINGS_CACHE_KEY = "panda_draft_site_settings_v1";
 
 export const DEFAULT_SITE_SETTINGS: ApiSiteSettings = {
-  brandTitle: BUSINESS.name || "Roomify Studio",
-  tagline: "Turn 2D floor plans into photorealistic 3D renders and automate social publishing.",
-  businessName: BUSINESS.name || "Roomify Studio",
+  brandTitle: BUSINESS.name || "Panda Draft",
+  tagline: "Turn 2D floor plans into photorealistic 3D renders, browse the .glb Model Warehouse, and automate social publishing.",
+  businessName: BUSINESS.name || "Panda Draft",
   address: BUSINESS.address,
   registrationId: BUSINESS.registrationId,
-  supportEmail: BUSINESS.supportEmail || "hello@roomify.studio",
+  supportEmail: BUSINESS.supportEmail || "hello@pandadraft.studio",
   copyrightLine: "",
   footerLinks: [
     { label: "Studio", href: "/" },
@@ -23,8 +23,8 @@ export const DEFAULT_SITE_SETTINGS: ApiSiteSettings = {
 
 /**
  * Reads footer/business settings from the public backend endpoint with a
- * localStorage fallback — never from Puter, so signed-out visitors see the
- * admin-configured footer without triggering any popup.
+ * localStorage fallback, so signed-out visitors see the admin-configured
+ * footer instantly without any third-party calls.
  */
 export async function loadSiteSettings(): Promise<ApiSiteSettings> {
   try {

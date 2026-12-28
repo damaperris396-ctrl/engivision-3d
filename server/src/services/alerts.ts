@@ -149,7 +149,7 @@ export async function createAlert(input: CreateAlertInput): Promise<AlertRow | n
     await invalidateAlertCache();
     return alert;
   } catch (error) {
-    console.warn("[roomify-alerts] failed to create alert", error);
+    console.warn("[Panda Draft-alerts] failed to create alert", error);
     return null;
   }
 }
@@ -266,10 +266,10 @@ export async function sendAlertEmail(
   if (!to) return { sent: false, error: "No ADMIN_ALERT_EMAIL configured" };
   if (!isEmailConfigured()) return { sent: false, error: "Email transport not configured (set RESEND_API_KEY or SMTP_*)" };
 
-  const subject = `[Roomify ${alert.priority.toUpperCase()}] ${alert.title}`;
+  const subject = `[Panda Draft ${alert.priority.toUpperCase()}] ${alert.title}`;
   const dashboard = `${config.frontendUrl}/admin`;
   const text = [
-    `Roomify Studio 2.0 — System Alert`,
+    `Panda Draft Studio 2.0 — System Alert`,
     ``,
     `Type: ${alert.type}`,
     `Priority: ${alert.priority}`,
@@ -362,12 +362,12 @@ function sendSmtp(input: { from: string; to: string; subject: string; text: stri
       try {
         const greeting = await expect();
         if (!greeting.startsWith("220")) throw new Error(`SMTP greeting failed: ${greeting}`);
-        await command("EHLO roomify.studio", "250");
+        await command("EHLO pandadraft.studio", "250");
         if (!secure && port === 587) {
           await command("STARTTLS", "220");
           const secured = tls.connect({ socket: active, servername: host });
           attach(secured);
-          await command("EHLO roomify.studio", "250");
+          await command("EHLO pandadraft.studio", "250");
         }
         await command("AUTH LOGIN", "334");
         await command(b64(user), "334");
@@ -483,7 +483,7 @@ export async function sweepExpiredTokens(): Promise<number> {
       alerted += 1;
     }
   } catch (error) {
-    console.warn("[roomify-alerts] token expiry sweep failed", error);
+    console.warn("[Panda Draft-alerts] token expiry sweep failed", error);
   }
   return alerted;
 }

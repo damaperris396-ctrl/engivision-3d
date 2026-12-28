@@ -113,7 +113,7 @@ videosRouter.post("/upload", requireAuth, async (req, res) => {
       title,
       hook: title,
       voiceover: title,
-      hashtags: ["#roomify", "#upload"],
+      hashtags: ["#pandadraft", "#upload"],
       videoUrl,
       videoFileKey,
       durationSec: data.durationSec ?? 15,
