@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Link } from "react-router";
-import { useLoaderData, type LoaderFunctionArgs } from "react-router";
+
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
@@ -34,9 +34,7 @@ export function meta() {
   return [{ title: "3D House Walkthrough Studio — Roomify" }];
 }
 
-export async function loader(_args: LoaderFunctionArgs) {
-  return { ok: true };
-}
+
 
 /* -------------------------------------------------------------------------- */
 /*  Room geometry                                                             */
@@ -86,7 +84,6 @@ const GLASS_SURFACES: Surface[] = [
 /* -------------------------------------------------------------------------- */
 
 export default function HouseStudio() {
-  useLoaderData<typeof loader>();
   const [mounted, setMounted] = useState(false);
   const [angle, setAngle] = useState<CameraAngleId>("eye");
   const [handheld, setHandheld] = useState(true);

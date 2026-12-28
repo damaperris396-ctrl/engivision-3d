@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useLoaderData, type LoaderFunctionArgs } from "react-router";
 import { Link } from "react-router";
 import { Canvas, useFrame } from "@react-three/fiber";
 import { OrbitControls, PerspectiveCamera } from "@react-three/drei";
@@ -36,10 +35,7 @@ export function meta() {
   return [{ title: "Mechanic Lab — Roomify 3D" }];
 }
 
-/** SSR-safe lazy entry: Three.js requires `document`, so we only mount on the client. */
-export async function loader(_args: LoaderFunctionArgs) {
-  return { ok: true };
-}
+
 
 /* -------------------------------------------------------------------------- */
 /*  Part registry — clickable / dismantleable engine + car subsystems         */
@@ -84,7 +80,6 @@ const SUBSYSTEMS = ["All", "Powertrain", "Intake", "Electrical", "Cooling", "Cha
 /* -------------------------------------------------------------------------- */
 
 export default function MechanicLab() {
-  useLoaderData<typeof loader>();
   const [mounted, setMounted] = useState(false);
   const [angle, setAngle] = useState<CameraAngleId>("hero");
   const [handheld, setHandheld] = useState(false);
