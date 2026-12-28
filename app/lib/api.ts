@@ -282,6 +282,13 @@ const OFFLINE_DEFAULTS: Array<{ pattern: RegExp; fallback: () => unknown }> = [
   { pattern: /^\/admin\/alerts/, fallback: () => ({ alerts: [], unreadCount: 0, total: 0 }) },
   { pattern: /^\/admin\/overview$/, fallback: () => ({ counts: { users: 0, projects: 0, publicProjects: 0, videos: 0, scheduledPosts: 0, socialAccounts: 0, comments: 0, adminEntries: 0 } }) },
   { pattern: /^\/admin\/(admins|projects|ai-presets|platforms|videos|posts|comments|users|site-settings)/, fallback: () => ({}) },
+  { pattern: /^\/admin\/payment-gateways/, fallback: () => ({ gateways: [] }) },
+  { pattern: /^\/admin\/subscription-plans/, fallback: () => ({ plans: [] }) },
+  { pattern: /^\/admin\/security\/events/, fallback: () => ({ events: [], total: 0, blockedIps: [] }) },
+  { pattern: /^\/admin\/security\/ip-blocks/, fallback: () => ({ blockedIps: [] }) },
+  { pattern: /^\/admin\/blocked-keywords/, fallback: () => ({ keywords: [] }) },
+  { pattern: /^\/payments\/plans/, fallback: () => ({ plans: [] }) },
+  { pattern: /^\/payments\/gateways/, fallback: () => ({ gateways: [] }) },
   { pattern: /^\/settings$/, fallback: () => ({ settings: null }) },
 ];
 
@@ -598,6 +605,94 @@ export const api = {
         method: "POST",
         body: JSON.stringify({ namespace }),
       }),
+
+    // Direct-payout payment gateways manager (owner's own merchant credentials)
+    listGateways: () => request<{ gateways: AdminPaymentGateway[] }>("/admin/payment-gateways"),
+    createGateway: (input: PaymentGatewayInput) =>
+      request<{ gateway: AdminPaymentGateway }>("/admin/payment-gateways", { method: "POST", body: JSON.stringify(input) }),
+    updateGateway: (id: string, changes: Partial<PaymentGatewayInput>) =>
+      request<{ gateway: AdminPaymentGateway }>(`/admin/payment-gateways/${id}`, { method: "PATCH", body: JSON.stringify(changes) }),
+    deleteGateway: (id: string) =>
+      request<{ deleted: boolean }>(`/admin/payment-gateways/${id}`, { method: "DELETE" }),
+
+    // Subscription plans manager (Free Starter seeded + unlimited paid plans)
+    listPlans: () => request<{ plans: AdminSubscriptionPlan[] }>("/admin/subscription-plans"),
+    createPlan: (input: SubscriptionPlanInput) =>
+      request<{ plan: AdminSubscriptionPlan }>("/admin/subscription-plans", { method: "POST", body: JSON.stringify(input) }),
+    updatePlan: (id: string, changes: Partial<SubscriptionPlanInput>) =>
+      request<{ plan: AdminSubscriptionPlan }>(`/admin/subscription-plans/${id}`, { method: "PATCH", body: JSON.stringify(changes) }),
+    reorderPlan: (id: string, direction: "up" | "down") =>
+      request<{ plans: AdminSubscriptionPlan[] }>(`/admin/subscription-plans/${id}/reorder`, {
+        method: "POST",
+        body: JSON.stringify({ direction }),
+      }),
+    deletePlan: (id: string) =>
+      request<{ deleted: boolean }>(`/admin/subscription-plans/${id}`, { method: "DELETE" }),
+
+    // Security & intrusion monitor
+    listSecurityEvents: (params?: { search?: string; eventType?: string; severity?: string; limit?: number }) => {
+      const q = new URLSearchParams();
+      if (params?.search) q.set("search", params.search);
+      if (params?.eventType) q.set("eventType", params.eventType);
+      if (params?.severity) q.set("severity", params.severity);
+      if (params?.limit) q.set("limit", String(params.limit));
+      const qs = q.toString();
+      return request<{ events: AdminSecurityEvent[]; total: number; blockedIps: AdminIpBlock[] }>(
+        `/admin/security/events${qs ? `?${qs}` : ""}`,
+      );
+    },
+    banFromEvent: (id: string, action: "ip" | "account" | "both" | "resolve" = "both") =>
+      request<{ ok: boolean; bannedIp?: string; suspendedUserId?: string; resolved?: boolean }>(`/admin/security/events/${id}/ban`, {
+        method: "POST",
+        body: JSON.stringify({ action }),
+      }),
+    createIpBlock: (ip: string, reason?: string) =>
+      request<{ ipBlock: AdminIpBlock }>("/admin/security/ip-blocks", {
+        method: "POST",
+        body: JSON.stringify({ ip, reason }),
+      }),
+    removeIpBlock: (ip: string) =>
+      request<{ deleted: boolean }>(`/admin/security/ip-blocks/${encodeURIComponent(ip)}`, { method: "DELETE" }),
+
+    // Content moderation & prohibited keywords (weapons safety filter)
+    listBlockedKeywords: () => request<{ keywords: AdminBlockedKeyword[] }>("/admin/blocked-keywords"),
+    createBlockedKeyword: (input: { phrase: string; category?: BlockedKeywordCategory; isActive?: boolean }) =>
+      request<{ keyword: AdminBlockedKeyword }>("/admin/blocked-keywords", { method: "POST", body: JSON.stringify(input) }),
+    updateBlockedKeyword: (id: string, changes: { phrase?: string; category?: BlockedKeywordCategory; isActive?: boolean }) =>
+      request<{ keyword: AdminBlockedKeyword }>(`/admin/blocked-keywords/${id}`, { method: "PATCH", body: JSON.stringify(changes) }),
+    deleteBlockedKeyword: (id: string) =>
+      request<{ deleted: boolean }>(`/admin/blocked-keywords/${id}`, { method: "DELETE" }),
+  },
+
+  // Public pricing catalogue + checkout (direct-payout gateways)
+  payments: {
+    plans: () => request<{ plans: AdminSubscriptionPlan[] }>("/payments/plans"),
+    gateways: () => request<{ gateways: PublicPaymentGateway[] }>("/payments/gateways"),
+    checkout: (input: { planId: string; gatewayId: string; currency?: "KES" | "USD"; phone?: string; callbackUrl?: string }) =>
+      request<{
+        reference: string;
+        checkout: CheckoutResult;
+        gateway: PublicPaymentGateway;
+        plan: { id: string; name: string };
+      }>("/payments/checkout", { method: "POST", body: JSON.stringify(input) }),
+    verify: (reference: string) =>
+      request<{ status: string; reference: string; upgraded?: boolean; planId?: string | null; pending?: boolean; message?: string }>(
+        `/payments/verify/${encodeURIComponent(reference)}`,
+      ),
+    myPlan: () =>
+      request<{
+        subscription: {
+          planId: string | null;
+          planStatus: string;
+          planInterval: string;
+          planStartedAt: string | null;
+          planExpiresAt: string | null;
+          renderCreditsUsed: number;
+          purchaseCurrency: string;
+          plan: AdminSubscriptionPlan | null;
+        } | null;
+        payments: Array<{ id: string; reference: string; amount: number; currency: string; status: string; createdAt: string; paidAt: string | null }>;
+      }>("/payments/my-plan"),
   },
 };
 
@@ -616,6 +711,9 @@ export interface AdminCounts {
   socialAccounts: number;
   comments: number;
   adminEntries: number;
+  securityEvents?: number;
+  paymentGateways?: number;
+  subscriptionPlans?: number;
 }
 export interface AdminEntry {
   id: string;
@@ -723,4 +821,156 @@ export interface AdminUser {
   lastLoginAt: string | null;
   createdAt: string;
   _count?: { projects: number; socialAccounts: number };
+}
+
+
+/* -------------------------------------------------------------------------- */
+/*  Payments, plans, security & content moderation types                      */
+/* -------------------------------------------------------------------------- */
+
+export type PaymentGatewayProvider = "PAYSTACK" | "MPESA" | "PAYPAL" | "CUSTOM";
+
+export interface PublicPaymentGateway {
+  id: string;
+  name: string;
+  provider: PaymentGatewayProvider | string;
+  slug: string;
+  description: string;
+  currency: "KES" | "USD" | string;
+  mode: "sandbox" | "live" | string;
+  publicKey?: string | null;
+  mpesaShortcode?: string | null;
+  mpesaAccountType?: string;
+  paypalClientId?: string | null;
+  paymentLink?: string | null;
+  hasSecretKey?: boolean;
+  hasWebhookSecret?: boolean;
+  hasMpesaConsumerSecret?: boolean;
+  hasMpesaPasskey?: boolean;
+  hasPaypalSecret?: boolean;
+  webhookUrl: string;
+}
+
+export interface AdminPaymentGateway extends PublicPaymentGateway {
+  isActive: boolean;
+  isBuiltIn: boolean;
+  mpesaConsumerKey?: string;
+  paypalWebhookId?: string;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PaymentGatewayInput {
+  name: string;
+  provider: PaymentGatewayProvider;
+  slug?: string;
+  description?: string;
+  currency?: "KES" | "USD";
+  mode?: "sandbox" | "live";
+  isActive?: boolean;
+  publicKey?: string;
+  secretKey?: string;
+  mpesaConsumerKey?: string;
+  mpesaConsumerSecret?: string;
+  mpesaPasskey?: string;
+  mpesaShortcode?: string;
+  mpesaAccountType?: "till" | "paybill";
+  paypalClientId?: string;
+  paypalSecret?: string;
+  paypalWebhookId?: string;
+  webhookSecret?: string;
+  paymentLink?: string;
+}
+
+export interface AdminSubscriptionPlan {
+  id: string;
+  name: string;
+  description: string;
+  priceKes: number;
+  priceUsd: number;
+  interval: "monthly" | "yearly" | string;
+  renderCreditsLimit: number;
+  featureMechanicLab: boolean;
+  featureHouseDirector: boolean;
+  featureSocialPosting: boolean;
+  feature4kExport: boolean;
+  isActive: boolean;
+  sortOrder: number;
+  isDefault: boolean;
+}
+
+export interface SubscriptionPlanInput {
+  name: string;
+  description?: string;
+  priceKes?: number;
+  priceUsd?: number;
+  interval?: "monthly" | "yearly";
+  renderCreditsLimit?: number;
+  featureMechanicLab?: boolean;
+  featureHouseDirector?: boolean;
+  featureSocialPosting?: boolean;
+  feature4kExport?: boolean;
+  isActive?: boolean;
+  sortOrder?: number;
+}
+
+export interface CheckoutResult {
+  mode: "paystack_redirect" | "paystack_popup" | "mpesa_stk" | "paypal_redirect" | "custom_link" | "manual";
+  redirectUrl?: string;
+  paystack?: {
+    publicKey: string;
+    email: string;
+    amountMinor: number;
+    currency: string;
+    reference: string;
+    planName: string;
+  };
+  paypal?: { clientId: string; orderId?: string; approvalUrl?: string; currency: string };
+  mpesa?: { merchantRequestId?: string; checkoutRequestId?: string; customerMessage?: string; simulated?: boolean };
+  link?: string;
+  message?: string;
+}
+
+export type SecurityEventType =
+  | "LOGIN_FAILED"
+  | "ADMIN_ACCESS_DENIED"
+  | "RATE_LIMIT"
+  | "XSS_INJECTION"
+  | "CONTENT_BLOCKED"
+  | "ACCOUNT_SUSPENDED"
+  | "IP_BANNED"
+  | string;
+
+export interface AdminSecurityEvent {
+  id: string;
+  eventType: SecurityEventType;
+  severity: "info" | "warning" | "high" | "critical" | string;
+  ipAddress: string;
+  userAgent: string;
+  attemptedEmailOrUser: string;
+  targetRoute: string;
+  details: string;
+  resolvedAt: string | null;
+  createdAt: string;
+}
+
+export interface AdminIpBlock {
+  id: string;
+  ip: string;
+  reason: string;
+  createdBy: string | null;
+  createdAt: string;
+}
+
+export type BlockedKeywordCategory = "WEAPONS_VIOLENCE" | "XSS_INJECTION" | "OTHER";
+
+export interface AdminBlockedKeyword {
+  id: string;
+  phrase: string;
+  category: BlockedKeywordCategory | string;
+  isActive: boolean;
+  isSeeded: boolean;
+  createdAt: string;
+  updatedAt: string;
 }

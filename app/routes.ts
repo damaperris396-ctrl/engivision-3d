@@ -9,6 +9,7 @@ export default [
   route("social", "routes/social.tsx"),
   route("mechanic", "routes/mechanic.tsx"),
   route("studio", "routes/studio.tsx"),
+  route("pricing", "routes/pricing.tsx"),
   route("privacy", "routes/legal.privacy.tsx"),
   route("terms", "routes/legal.terms.tsx"),
   route("refund-policy", "routes/legal.refund.tsx"),

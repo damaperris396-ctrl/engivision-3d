@@ -1,7 +1,8 @@
 // Roomify Studio 2.0 — PostgreSQL schema
 // Tables: User, Project, SocialAccount, SocialVideo, ScheduledPost, CommentLog, AppSetting,
 //         SystemAlert, AdminEntry, SocialPlatformDefinition, AiModelPreset, ContentPrompt,
-//         NicheComment, SiteSetting
+//         NicheComment, SiteSetting, PaymentGateway, PaymentTransaction, SubscriptionPlan,
+//         SecurityEvent, BlockedKeyword, IpBlock
 
 generator client {
   provider = "prisma-client-js"
@@ -27,6 +28,14 @@ model User {
   ageConfirmed Boolean  @default(false)
   termsAcceptedAt DateTime?
   lastLoginAt  DateTime?
+  // Active subscription (set by payment webhook confirmation)
+  planId            String?
+  planStatus        String    @default("FREE") // FREE | ACTIVE | CANCELLED
+  planInterval      String    @default("monthly") // monthly | yearly
+  planStartedAt     DateTime?
+  planExpiresAt     DateTime?
+  renderCreditsUsed Int       @default(0)
+  purchaseCurrency  String    @default("KES") // currency of last purchase ("USD" for USD-billed plans)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -37,6 +46,8 @@ model User {
   settings       AppSetting?
   contentPrompts ContentPrompt[]
   nicheComments  NicheComment[]
+  plan           SubscriptionPlan? @relation(fields: [planId], references: [id], onDelete: SetNull)
+  payments       PaymentTransaction[]
 
   @@index([email])
   @@index([username])
@@ -388,4 +399,162 @@ model SystemAlert {
   @@index([readAt, createdAt])
   @@index([type, createdAt])
   @@index([priority, readAt])
+}
+
+// ---------------------------------------------------------------------------
+// Payment gateways — direct-payout provider credentials (never routed via Puter)
+// Secrets (secretKey, webhookSecret, mpesaConsumerSecret, mpesaPasskey, paypalSecret)
+// are stored as AES-256-GCM ciphertext and never returned to clients.
+// ---------------------------------------------------------------------------
+
+model PaymentGateway {
+  id                  String   @id @default(cuid())
+  name                String
+  provider            String   @unique // PAYSTACK | MPESA | PAYPAL | CUSTOM
+  slug                String   @unique // webhook path segment: /api/payments/webhook/:slug
+  description         String   @default("")
+  currency            String   @default("KES") // KES | USD
+  mode                String   @default("sandbox") // sandbox | live
+  isActive            Boolean  @default(true)
+  isBuiltIn           Boolean  @default(false)
+
+  // Paystack
+  publicKey           String?
+  secretKey           String? // AES-256-GCM ciphertext
+
+  // M-Pesa Daraja STK Push
+  mpesaConsumerKey    String?
+  mpesaConsumerSecret String? // AES-256-GCM ciphertext
+  mpesaPasskey        String? // AES-256-GCM ciphertext
+  mpesaShortcode      String? // Paybill / Till / Shortcode
+  mpesaAccountType    String   @default("till") // paybill | till
+
+  // PayPal
+  paypalClientId      String?
+  paypalSecret        String? // AES-256-GCM ciphertext
+  paypalWebhookId     String?
+
+  // Custom gateway
+  publicKeyLabel      String   @default("Public Key")
+  secretKeyLabel      String   @default("Secret Key")
+  webhookSecret       String? // AES-256-GCM ciphertext
+  paymentLink         String? // optional static payment link for custom gateways
+
+  sortOrder           Int      @default(0)
+  createdBy           String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  transactions PaymentTransaction[]
+
+  @@index([isActive])
+  @@index([sortOrder])
+}
+
+// ---------------------------------------------------------------------------
+// Payment transactions — one row per checkout attempt / confirmed payment
+// ---------------------------------------------------------------------------
+
+model PaymentTransaction {
+  id              String    @id @default(cuid())
+  reference       String    @unique // our internal reference (also used at the provider)
+  gatewayId       String
+  userId          String?
+  planId          String?
+  amount          Float
+  currency        String    @default("KES")
+  status          String    @default("PENDING") // PENDING | PROCESSING | PAID | FAILED | CANCELLED
+  providerRef     String? // provider transaction id / checkout id / mpesa receipt
+  customerEmail   String?
+  customerPhone   String?
+  metadata        Json      @default("{}")
+  paidAt          DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  gateway PaymentGateway  @relation(fields: [gatewayId], references: [id], onDelete: Cascade)
+  user    User?           @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([gatewayId, status])
+  @@index([userId, createdAt])
+  @@index([reference])
+}
+
+// ---------------------------------------------------------------------------
+// Subscription plans — Free Starter (seeded) + unlimited admin-defined plans
+// ---------------------------------------------------------------------------
+
+model SubscriptionPlan {
+  id                  String   @id @default(cuid())
+  name                String
+  description         String   @default("")
+  priceKes            Float    @default(0)
+  priceUsd            Float    @default(0)
+  interval            String   @default("monthly") // monthly | yearly
+  renderCreditsLimit  Int      @default(3) // 0 = unlimited
+  featureMechanicLab  Boolean  @default(false)
+  featureHouseDirector Boolean @default(false)
+  featureSocialPosting Boolean @default(false)
+  feature4kExport     Boolean  @default(false)
+  isActive            Boolean  @default(true)
+  sortOrder           Int      @default(0)
+  isDefault           Boolean  @default(false)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  users User[]
+
+  @@index([isActive, sortOrder])
+}
+
+// ---------------------------------------------------------------------------
+// Security events — intrusion monitor / audit log
+// ---------------------------------------------------------------------------
+
+model SecurityEvent {
+  id                String    @id @default(cuid())
+  eventType         String    // LOGIN_FAILED | ADMIN_ACCESS_DENIED | RATE_LIMIT | XSS_INJECTION | CONTENT_BLOCKED | ACCOUNT_SUSPENDED | IP_BANNED
+  severity          String    @default("info") // info | warning | high | critical
+  ipAddress         String    @default("")
+  userAgent         String    @default("")
+  attemptedEmailOrUser String @default("")
+  targetRoute       String    @default("")
+  details           String    @default("")
+  resolvedAt        DateTime?
+  createdAt         DateTime  @default(now())
+
+  @@index([eventType, createdAt])
+  @@index([severity, createdAt])
+  @@index([ipAddress, createdAt])
+  @@index([createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Blocked keywords — admin-editable content & weapons safety filter list
+// ---------------------------------------------------------------------------
+
+model BlockedKeyword {
+  id        String   @id @default(cuid())
+  phrase    String   @unique
+  category  String   @default("WEAPONS_VIOLENCE") // WEAPONS_VIOLENCE | XSS_INJECTION | OTHER
+  isActive  Boolean  @default(true)
+  isSeeded  Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([isActive])
+}
+
+// ---------------------------------------------------------------------------
+// IP bans — enforced at the API edge (one-click Ban IP from Security tab)
+// ---------------------------------------------------------------------------
+
+model IpBlock {
+  id        String   @id @default(cuid())
+  ip        String   @unique
+  reason    String   @default("")
+  createdBy String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
 }

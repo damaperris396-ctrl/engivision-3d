@@ -7,6 +7,7 @@ import { BUILT_IN_PLATFORMS, fetchCustomComments, postCustomComment, publishCust
 import { assembleBeforeAfterVideo, storeVideo } from "../social/video.js";
 import { getAccessToken } from "../routes/social.routes.js";
 import { cleanText } from "../sanitize.js";
+import { checkProhibitedContent } from "../services/security.js";
 
 /* -------------------------------------------------------------------------- */
 /*  Video assembly                                                            */
@@ -215,6 +216,28 @@ export async function handleCommentMonitor(): Promise<void> {
           continue;
         }
 
+        // Content & weapons safety filter: incoming social comments with prohibited
+        // terms are logged + never auto-replied.
+        const commentCheck = await checkProhibitedContent(comment.text, {
+          source: `social comment (${post.platform})`,
+          userId: post.userId,
+        });
+        if (commentCheck.blocked) {
+          await prisma.commentLog.create({
+            data: {
+              postId: post.id,
+              platform: post.platform,
+              platformCommentId: comment.platformCommentId,
+              authorName: comment.authorName,
+              authorId: comment.authorId,
+              text: comment.text,
+              classification: "BLOCKED",
+              replyStatus: "SKIPPED_PROHIBITED",
+            },
+          });
+          continue;
+        }
+
         const classification = classifyComment(comment.text);
         const canReply = await checkReplyRateLimit(post.accountId);
         if (!canReply) {
@@ -233,11 +256,18 @@ export async function handleCommentMonitor(): Promise<void> {
           continue;
         }
 
-        const replyText = await generateCommentReply({
+        const generatedReply = await generateCommentReply({
           comment: comment.text,
           classification,
           guidelines: post.user.settings?.commentGuidelines,
         });
+        const replyCheck = await checkProhibitedContent(generatedReply, {
+          source: `auto-generated reply (${post.platform})`,
+          userId: post.userId,
+        });
+        const replyText = replyCheck.blocked
+          ? "Thanks for the kind words! Glad you like the design."
+          : generatedReply;
 
         const log = await prisma.commentLog.create({
           data: {

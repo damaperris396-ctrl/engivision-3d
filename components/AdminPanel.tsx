@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useOutletContext } from "react-router";
 import {
+  ArrowDown,
+  ArrowUp,
+  Ban,
+  Bell,
   Bot,
   Boxes,
-  Bell,
   CheckCircle2,
+  Copy,
+  CreditCard,
   Database,
   Film,
   Gauge,
@@ -13,6 +18,8 @@ import {
   Plus,
   RefreshCw,
   Save,
+  Search,
+  ShieldAlert,
   ShieldCheck,
   Trash2,
 } from "lucide-react";
@@ -20,18 +27,25 @@ import {
 import {
   api,
   ApiError,
+  type AdminBlockedKeyword,
   type AdminComment,
   type AdminCounts,
   type AdminEntry,
+  type AdminPaymentGateway,
   type AdminPlatform,
   type AdminPost,
   type AdminProject,
+  type AdminSecurityEvent,
+  type AdminSubscriptionPlan,
   type AdminUser,
   type AdminVideo,
   type AiPreset,
   type ApiFooterLink,
   type ApiLegalPolicies,
   type ApiSiteSettings,
+  type PaymentGatewayInput,
+  type PaymentGatewayProvider,
+  type SubscriptionPlanInput,
 } from "../app/lib/api";
 import type { AuthContext } from "../type";
 import Navbar from "./Navbar";
@@ -39,13 +53,15 @@ import Button from "./ui/Button";
 import { AlertsBanner, AlertsDrawer } from "./AlertCenter";
 import { useSystemAlerts } from "../app/lib/alerts-store";
 
-type AdminTab = "overview" | "projects" | "ai" | "social" | "footer";
+type AdminTab = "overview" | "projects" | "ai" | "social" | "payments" | "security" | "footer";
 
 const TABS: Array<{ id: AdminTab; label: string; icon: typeof Gauge }> = [
   { id: "overview", label: "Overview & Admins", icon: Gauge },
   { id: "projects", label: "Projects & Community", icon: Boxes },
   { id: "ai", label: "AI Models", icon: Bot },
   { id: "social", label: "Social & Videos", icon: Film },
+  { id: "payments", label: "Payments & Plans", icon: CreditCard },
+  { id: "security", label: "Security & Moderation", icon: ShieldAlert },
   { id: "footer", label: "Footer & Legal", icon: MessageSquare },
 ];
 
@@ -157,6 +173,18 @@ export default function AdminPanel() {
             <div className="space-y-6">
               <PlatformsManager />
               <ContentManager />
+            </div>
+          ) : null}
+          {tab === "payments" ? (
+            <div className="space-y-6">
+              <PaymentGatewaysManager />
+              <SubscriptionPlansManager />
+            </div>
+          ) : null}
+          {tab === "security" ? (
+            <div className="space-y-6">
+              <SecurityMonitor />
+              <BlockedKeywordsManager />
             </div>
           ) : null}
           {tab === "footer" ? <FooterLegalManager /> : null}
@@ -906,5 +934,1020 @@ function FooterLegalManager() {
         {saved ? <span className="inline-flex items-center gap-1.5 text-sm text-success"><CheckCircle2 className="size-4" aria-hidden="true" /> Footer updated across the site</span> : null}
       </div>
     </form>
+  );
+}
+
+
+/* -------------------------------------------------------------------------- */
+/*  Payment gateways — direct-payout merchant credentials (admin-controlled)  */
+/* -------------------------------------------------------------------------- */
+
+const PROVIDER_META: Record<PaymentGatewayProvider, { label: string; badge: string; slug: string }> = {
+  PAYSTACK: { label: "Paystack", badge: "Card + M-Pesa (Kenya)", slug: "PAYSTACK" },
+  MPESA: { label: "M-Pesa Daraja STK Push", badge: "Shortcode / Paybill / Till", slug: "MPESA" },
+  PAYPAL: { label: "PayPal", badge: "Client ID / Secret / Webhook ID", slug: "PAYPAL" },
+  CUSTOM: { label: "Custom Payment Gateway", badge: "Any provider", slug: "" },
+};
+
+function CopyField({ label, value }: { label: string; value: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      // Clipboard API may be unavailable (non-secure context) — fallback below.
+      const el = document.createElement("textarea");
+      el.value = value;
+      document.body.appendChild(el);
+      el.select();
+      document.execCommand("copy");
+      document.body.removeChild(el);
+    }
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1600);
+  };
+  return (
+    <div className="mt-3 rounded-lg border border-line bg-workspace p-3">
+      <p className="micro-label">{label}</p>
+      <div className="mt-1.5 flex items-center gap-2">
+        <code className="min-w-0 flex-1 truncate rounded bg-white px-2 py-1.5 text-[11px] text-ink">{value}</code>
+        <Button variant="outline" size="sm" onClick={() => void copy()} leftIcon={copied ? <CheckCircle2 className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}>
+          {copied ? "Copied" : "Copy"}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function PaymentGatewaysManager() {
+  const [gateways, setGateways] = useState<AdminPaymentGateway[]>([]);
+  const [loading, setLoading] = useState(true);
+  const { busy, error, run } = useAdminAction();
+  const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const [form, setForm] = useState({
+    name: "",
+    provider: "CUSTOM" as PaymentGatewayProvider,
+    slug: "",
+    description: "",
+    currency: "KES" as "KES" | "USD",
+    mode: "sandbox" as "sandbox" | "live",
+    isActive: true,
+    publicKey: "",
+    secretKey: "",
+    mpesaConsumerKey: "",
+    mpesaConsumerSecret: "",
+    mpesaPasskey: "",
+    mpesaShortcode: "",
+    mpesaAccountType: "till" as "till" | "paybill",
+    paypalClientId: "",
+    paypalSecret: "",
+    paypalWebhookId: "",
+    webhookSecret: "",
+    paymentLink: "",
+  });
+
+  const load = useCallback(async () => {
+    const res = await api.admin.listGateways();
+    setGateways(res.gateways);
+  }, []);
+  useEffect(() => {
+    void load()
+      .catch(() => undefined)
+      .finally(() => setLoading(false));
+  }, [load]);
+
+  const resetForm = () => {
+    setForm({
+      name: "",
+      provider: "CUSTOM",
+      slug: "",
+      description: "",
+      currency: "KES",
+      mode: "sandbox",
+      isActive: true,
+      publicKey: "",
+      secretKey: "",
+      mpesaConsumerKey: "",
+      mpesaConsumerSecret: "",
+      mpesaPasskey: "",
+      mpesaShortcode: "",
+      mpesaAccountType: "till",
+      paypalClientId: "",
+      paypalSecret: "",
+      paypalWebhookId: "",
+      webhookSecret: "",
+      paymentLink: "",
+    });
+    setEditingId(null);
+  };
+
+  const startEdit = (gateway: AdminPaymentGateway) => {
+    setEditingId(gateway.id);
+    setShowForm(true);
+    setForm({
+      name: gateway.name,
+      provider: gateway.provider as PaymentGatewayProvider,
+      slug: gateway.slug,
+      description: gateway.description,
+      currency: gateway.currency === "USD" ? "USD" : "KES",
+      mode: gateway.mode === "live" ? "live" : "sandbox",
+      isActive: gateway.isActive,
+      publicKey: gateway.publicKey ?? "",
+      secretKey: "",
+      mpesaConsumerKey: gateway.mpesaConsumerKey ?? "",
+      mpesaConsumerSecret: "",
+      mpesaPasskey: "",
+      mpesaShortcode: gateway.mpesaShortcode ?? "",
+      mpesaAccountType: gateway.mpesaAccountType === "paybill" ? "paybill" : "till",
+      paypalClientId: gateway.paypalClientId ?? "",
+      paypalSecret: "",
+      paypalWebhookId: gateway.paypalWebhookId ?? "",
+      webhookSecret: "",
+      paymentLink: gateway.paymentLink ?? "",
+    });
+  };
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!form.name.trim()) return;
+    void run("save-gateway", async () => {
+      const input: PaymentGatewayInput = {
+        name: form.name.trim(),
+        provider: form.provider,
+        slug: form.slug.trim() || undefined,
+        description: form.description.trim(),
+        currency: form.currency,
+        mode: form.mode,
+        isActive: form.isActive,
+        publicKey: form.publicKey.trim(),
+        ...(form.secretKey.trim() ? { secretKey: form.secretKey.trim() } : {}),
+        mpesaConsumerKey: form.mpesaConsumerKey.trim(),
+        ...(form.mpesaConsumerSecret.trim() ? { mpesaConsumerSecret: form.mpesaConsumerSecret.trim() } : {}),
+        ...(form.mpesaPasskey.trim() ? { mpesaPasskey: form.mpesaPasskey.trim() } : {}),
+        mpesaShortcode: form.mpesaShortcode.trim(),
+        mpesaAccountType: form.mpesaAccountType,
+        paypalClientId: form.paypalClientId.trim(),
+        ...(form.paypalSecret.trim() ? { paypalSecret: form.paypalSecret.trim() } : {}),
+        paypalWebhookId: form.paypalWebhookId.trim(),
+        ...(form.webhookSecret.trim() ? { webhookSecret: form.webhookSecret.trim() } : {}),
+        paymentLink: form.paymentLink.trim(),
+      };
+      if (editingId) {
+        await api.admin.updateGateway(editingId, input);
+        setNotice("Payment gateway updated.");
+      } else {
+        await api.admin.createGateway(input);
+        setNotice("Payment gateway added.");
+      }
+      resetForm();
+      setShowForm(false);
+      await load();
+    });
+  };
+
+  const remove = (id: string) => {
+    void run(`delete-${id}`, async () => {
+      await api.admin.deleteGateway(id);
+      setNotice("Payment gateway deleted.");
+      await load();
+    });
+  };
+
+  const toggleActive = (gateway: AdminPaymentGateway) => {
+    void run(`toggle-${gateway.id}`, async () => {
+      await api.admin.updateGateway(gateway.id, { isActive: !gateway.isActive });
+      await load();
+    });
+  };
+
+  return (
+    <div className="space-y-6">
+      <section className="studio-card p-6 sm:p-8">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-3">
+            <span className="inline-flex size-10 items-center justify-center rounded-xl bg-brand-soft text-brand"><CreditCard className="size-5" aria-hidden="true" /></span>
+            <div>
+              <p className="micro-label text-brand">Direct-Payout Payment Gateways</p>
+              <h2 className="heading-tight text-lg font-semibold text-ink">Owner-controlled checkout</h2>
+            </div>
+          </div>
+          <Button
+            variant="primary"
+            size="md"
+            onClick={() => {
+              resetForm();
+              setShowForm((v) => !v);
+            }}
+            leftIcon={<Plus className="size-4" aria-hidden="true" />}
+          >
+            {showForm ? "Close form" : "Add Custom Payment Gateway"}
+          </Button>
+        </div>
+        <p className="mt-3 max-w-3xl text-sm leading-6 text-ink-muted">
+          Customer payments go straight into the owner&apos;s accounts — Paystack, M-Pesa Daraja STK Push and PayPal are pre-seeded, plus any custom provider. Secret keys are encrypted with AES-256-GCM and never returned to the browser.
+        </p>
+        {notice ? <p className="mt-3 inline-flex items-center gap-1.5 text-sm text-success"><CheckCircle2 className="size-4" aria-hidden="true" /> {notice}</p> : null}
+        {error ? <p role="alert" className="mt-3 text-sm text-danger">{error}</p> : null}
+
+        {showForm ? (
+          <form onSubmit={submit} className="mt-6 rounded-xl border border-line bg-workspace p-5">
+            <h3 className="heading-tight text-base font-semibold text-ink">{editingId ? "Edit payment gateway" : "Add custom payment gateway"}</h3>
+            <div className="mt-4 grid gap-4 lg:grid-cols-2">
+              <div>
+                <label htmlFor="gw-provider" className="micro-label block">Provider</label>
+                <select id="gw-provider" value={form.provider} onChange={(e) => setForm({ ...form, provider: e.target.value as PaymentGatewayProvider })} className="studio-input mt-1.5" disabled={Boolean(editingId)}>
+                  <option value="CUSTOM">Custom Payment Gateway</option>
+                  <option value="PAYSTACK">Paystack</option>
+                  <option value="MPESA">M-Pesa Daraja STK Push</option>
+                  <option value="PAYPAL">PayPal</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="gw-name" className="micro-label block">Gateway Name</label>
+                <input id="gw-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="studio-input mt-1.5" placeholder="e.g. Flutterwave" required />
+              </div>
+              <div>
+                <label htmlFor="gw-slug" className="micro-label block">Provider Slug (webhook path)</label>
+                <input id="gw-slug" value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} className="studio-input mt-1.5" placeholder="FLUTTERWAVE" disabled={Boolean(editingId)} />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="gw-currency" className="micro-label block">Currency</label>
+                  <select id="gw-currency" value={form.currency} onChange={(e) => setForm({ ...form, currency: e.target.value as "KES" | "USD" })} className="studio-input mt-1.5">
+                    <option value="KES">KES</option>
+                    <option value="USD">USD</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="gw-mode" className="micro-label block">Mode</label>
+                  <select id="gw-mode" value={form.mode} onChange={(e) => setForm({ ...form, mode: e.target.value as "sandbox" | "live" })} className="studio-input mt-1.5">
+                    <option value="sandbox">Sandbox</option>
+                    <option value="live">Live</option>
+                  </select>
+                </div>
+              </div>
+              <div className="lg:col-span-2">
+                <label htmlFor="gw-description" className="micro-label block">Description</label>
+                <input id="gw-description" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="studio-input mt-1.5" placeholder="Shown to customers on the pricing page" />
+              </div>
+
+              {form.provider === "PAYSTACK" ? (
+                <>
+                  <div>
+                    <label htmlFor="gw-pub" className="micro-label block">Public Key</label>
+                    <input id="gw-pub" value={form.publicKey} onChange={(e) => setForm({ ...form, publicKey: e.target.value })} className="studio-input mt-1.5" placeholder="pk_test_…" />
+                  </div>
+                  <div>
+                    <label htmlFor="gw-secret" className="micro-label block">Secret Key (AES-256-GCM)</label>
+                    <input id="gw-secret" type="password" value={form.secretKey} onChange={(e) => setForm({ ...form, secretKey: e.target.value })} className="studio-input mt-1.5" placeholder={editingId ? "Leave blank to keep stored key" : "sk_test_…"} autoComplete="new-password" />
+                  </div>
+                </>
+              ) : null}
+
+              {form.provider === "MPESA" ? (
+                <>
+                  <div>
+                    <label htmlFor="gw-mpesa-key" className="micro-label block">Consumer Key</label>
+                    <input id="gw-mpesa-key" value={form.mpesaConsumerKey} onChange={(e) => setForm({ ...form, mpesaConsumerKey: e.target.value })} className="studio-input mt-1.5" />
+                  </div>
+                  <div>
+                    <label htmlFor="gw-mpesa-secret" className="micro-label block">Consumer Secret (encrypted)</label>
+                    <input id="gw-mpesa-secret" type="password" value={form.mpesaConsumerSecret} onChange={(e) => setForm({ ...form, mpesaConsumerSecret: e.target.value })} className="studio-input mt-1.5" placeholder={editingId ? "Leave blank to keep stored secret" : ""} autoComplete="new-password" />
+                  </div>
+                  <div>
+                    <label htmlFor="gw-mpesa-passkey" className="micro-label block">Passkey (encrypted)</label>
+                    <input id="gw-mpesa-passkey" type="password" value={form.mpesaPasskey} onChange={(e) => setForm({ ...form, mpesaPasskey: e.target.value })} className="studio-input mt-1.5" placeholder={editingId ? "Leave blank to keep stored passkey" : ""} autoComplete="new-password" />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="gw-mpesa-shortcode" className="micro-label block">Shortcode / Paybill / Till</label>
+                      <input id="gw-mpesa-shortcode" value={form.mpesaShortcode} onChange={(e) => setForm({ ...form, mpesaShortcode: e.target.value })} className="studio-input mt-1.5" placeholder="174379" />
+                    </div>
+                    <div>
+                      <label htmlFor="gw-mpesa-type" className="micro-label block">Account Type</label>
+                      <select id="gw-mpesa-type" value={form.mpesaAccountType} onChange={(e) => setForm({ ...form, mpesaAccountType: e.target.value as "till" | "paybill" })} className="studio-input mt-1.5">
+                        <option value="till">Till</option>
+                        <option value="paybill">Paybill</option>
+                      </select>
+                    </div>
+                  </div>
+                </>
+              ) : null}
+
+              {form.provider === "PAYPAL" ? (
+                <>
+                  <div>
+                    <label htmlFor="gw-paypal-id" className="micro-label block">Client ID</label>
+                    <input id="gw-paypal-id" value={form.paypalClientId} onChange={(e) => setForm({ ...form, paypalClientId: e.target.value })} className="studio-input mt-1.5" />
+                  </div>
+                  <div>
+                    <label htmlFor="gw-paypal-secret" className="micro-label block">Client Secret (encrypted)</label>
+                    <input id="gw-paypal-secret" type="password" value={form.paypalSecret} onChange={(e) => setForm({ ...form, paypalSecret: e.target.value })} className="studio-input mt-1.5" placeholder={editingId ? "Leave blank to keep stored secret" : ""} autoComplete="new-password" />
+                  </div>
+                  <div>
+                    <label htmlFor="gw-paypal-hook" className="micro-label block">Webhook ID</label>
+                    <input id="gw-paypal-hook" value={form.paypalWebhookId} onChange={(e) => setForm({ ...form, paypalWebhookId: e.target.value })} className="studio-input mt-1.5" />
+                  </div>
+                </>
+              ) : null}
+
+              {form.provider === "CUSTOM" ? (
+                <>
+                  <div>
+                    <label htmlFor="gw-custom-pub" className="micro-label block">Public Key</label>
+                    <input id="gw-custom-pub" value={form.publicKey} onChange={(e) => setForm({ ...form, publicKey: e.target.value })} className="studio-input mt-1.5" />
+                  </div>
+                  <div>
+                    <label htmlFor="gw-custom-secret" className="micro-label block">Secret Key (AES-256-GCM)</label>
+                    <input id="gw-custom-secret" type="password" value={form.secretKey} onChange={(e) => setForm({ ...form, secretKey: e.target.value })} className="studio-input mt-1.5" placeholder={editingId ? "Leave blank to keep stored secret" : ""} autoComplete="new-password" />
+                  </div>
+                  <div>
+                    <label htmlFor="gw-webhook-secret" className="micro-label block">Webhook Secret (encrypted)</label>
+                    <input id="gw-webhook-secret" type="password" value={form.webhookSecret} onChange={(e) => setForm({ ...form, webhookSecret: e.target.value })} className="studio-input mt-1.5" placeholder={editingId ? "Leave blank to keep stored secret" : ""} autoComplete="new-password" />
+                  </div>
+                  <div>
+                    <label htmlFor="gw-link" className="micro-label block">Payment Link (optional)</label>
+                    <input id="gw-link" value={form.paymentLink} onChange={(e) => setForm({ ...form, paymentLink: e.target.value })} className="studio-input mt-1.5" placeholder="https://pay.example.com/checkout" />
+                  </div>
+                </>
+              ) : null}
+
+              <div className="lg:col-span-2 flex items-center gap-3">
+                <label className="inline-flex items-center gap-2 text-sm text-ink">
+                  <input type="checkbox" checked={form.isActive} onChange={(e) => setForm({ ...form, isActive: e.target.checked })} className="size-4 accent-brand" />
+                  Active (visible on /pricing)
+                </label>
+              </div>
+            </div>
+            <div className="mt-5 flex flex-wrap gap-2">
+              <Button type="submit" variant="primary" size="md" disabled={busy === "save-gateway"} leftIcon={busy === "save-gateway" ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Save className="size-4" aria-hidden="true" />}>
+                {editingId ? "Save changes" : "Add gateway"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="md"
+                onClick={() => {
+                  resetForm();
+                  setShowForm(false);
+                }}
+              >
+                Cancel
+              </Button>
+            </div>
+          </form>
+        ) : null}
+      </section>
+
+      {loading ? (
+        <div className="flex items-center gap-2 text-sm text-ink-muted"><Loader2 className="size-4 animate-spin" aria-hidden="true" /> Loading payment gateways…</div>
+      ) : gateways.length === 0 ? (
+        <p className="text-sm text-ink-muted">No payment gateways configured yet.</p>
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-2">
+          {gateways.map((gateway) => (
+            <section key={gateway.id} className="studio-card p-5">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-semibold text-ink">{gateway.name}</p>
+                    <span className={["status-pill", gateway.isActive ? "border-success/30 bg-success/10 text-success" : "border-line bg-workspace text-ink-muted"].join(" ")}>
+                      {gateway.isActive ? "Active" : "Inactive"}
+                    </span>
+                    <span className="status-pill border-line bg-workspace text-ink-muted">{gateway.currency}</span>
+                    <span className="status-pill border-line bg-workspace text-ink-muted">{gateway.mode === "live" ? "Live" : "Sandbox"}</span>
+                    {gateway.isBuiltIn ? <span className="status-pill border-line bg-workspace text-ink-muted">Pre-seeded</span> : null}
+                  </div>
+                  <p className="mt-1 text-xs text-ink-muted">{gateway.description || PROVIDER_META[gateway.provider as PaymentGatewayProvider]?.badge || "Payment provider"}</p>
+                </div>
+                <div className="flex shrink-0 gap-1.5">
+                  <Button variant="outline" size="sm" onClick={() => startEdit(gateway)}>Edit</Button>
+                  <Button variant="outline" size="sm" disabled={busy === `toggle-${gateway.id}`} onClick={() => toggleActive(gateway)}>
+                    {gateway.isActive ? "Disable" : "Enable"}
+                  </Button>
+                  <Button variant="outline" size="sm" disabled={gateway.isBuiltIn || busy === `delete-${gateway.id}`} onClick={() => remove(gateway.id)} leftIcon={<Trash2 className="size-3.5" aria-hidden="true" />}>
+                    Delete
+                  </Button>
+                </div>
+              </div>
+              <CopyField label="Webhook Callback URL" value={gateway.webhookUrl} />
+              <ul className="mt-3 space-y-1 text-[11px] text-ink-muted">
+                {gateway.provider === "PAYSTACK" ? (
+                  <>
+                    <li>Public key: {gateway.publicKey ? "configured" : "missing"}</li>
+                    <li>Secret key: {gateway.hasSecretKey ? "stored (encrypted)" : "missing"}</li>
+                  </>
+                ) : null}
+                {gateway.provider === "MPESA" ? (
+                  <>
+                    <li>Shortcode: {gateway.mpesaShortcode || "missing"} ({gateway.mpesaAccountType})</li>
+                    <li>Consumer secret: {gateway.hasMpesaConsumerSecret ? "stored (encrypted)" : "missing"} · Passkey: {gateway.hasMpesaPasskey ? "stored (encrypted)" : "missing"}</li>
+                  </>
+                ) : null}
+                {gateway.provider === "PAYPAL" ? (
+                  <>
+                    <li>Client ID: {gateway.paypalClientId ? "configured" : "missing"}</li>
+                    <li>Client secret: {gateway.hasPaypalSecret ? "stored (encrypted)" : "missing"} · Webhook ID: {gateway.paypalWebhookId ? "configured" : "missing"}</li>
+                  </>
+                ) : null}
+                {gateway.provider === "CUSTOM" ? (
+                  <>
+                    <li>Secret key: {gateway.hasSecretKey ? "stored (encrypted)" : "missing"} · Webhook secret: {gateway.hasWebhookSecret ? "stored (encrypted)" : "missing"}</li>
+                    {gateway.paymentLink ? <li>Payment link: configured</li> : null}
+                  </>
+                ) : null}
+              </ul>
+            </section>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Subscription plans — Free Starter seeded + unlimited paid plans            */
+/* -------------------------------------------------------------------------- */
+
+const EMPTY_PLAN: SubscriptionPlanInput = {
+  name: "",
+  description: "",
+  priceKes: 0,
+  priceUsd: 0,
+  interval: "monthly",
+  renderCreditsLimit: 0,
+  featureMechanicLab: false,
+  featureHouseDirector: false,
+  featureSocialPosting: false,
+  feature4kExport: false,
+  isActive: true,
+};
+
+function SubscriptionPlansManager() {
+  const [plans, setPlans] = useState<AdminSubscriptionPlan[]>([]);
+  const [loading, setLoading] = useState(true);
+  const { busy, error, run } = useAdminAction();
+  const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [form, setForm] = useState<SubscriptionPlanInput>(EMPTY_PLAN);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    const res = await api.admin.listPlans();
+    setPlans(res.plans);
+  }, []);
+  useEffect(() => {
+    void load()
+      .catch(() => undefined)
+      .finally(() => setLoading(false));
+  }, [load]);
+
+  const resetForm = () => {
+    setForm(EMPTY_PLAN);
+    setEditingId(null);
+  };
+
+  const startEdit = (plan: AdminSubscriptionPlan) => {
+    setEditingId(plan.id);
+    setShowForm(true);
+    setForm({
+      name: plan.name,
+      description: plan.description,
+      priceKes: plan.priceKes,
+      priceUsd: plan.priceUsd,
+      interval: plan.interval === "yearly" ? "yearly" : "monthly",
+      renderCreditsLimit: plan.renderCreditsLimit,
+      featureMechanicLab: plan.featureMechanicLab,
+      featureHouseDirector: plan.featureHouseDirector,
+      featureSocialPosting: plan.featureSocialPosting,
+      feature4kExport: plan.feature4kExport,
+      isActive: plan.isActive,
+    });
+  };
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!form.name.trim()) return;
+    void run("save-plan", async () => {
+      const input: SubscriptionPlanInput = {
+        ...form,
+        name: form.name.trim(),
+        description: (form.description ?? "").trim(),
+        priceKes: Number(form.priceKes) || 0,
+        priceUsd: Number(form.priceUsd) || 0,
+        renderCreditsLimit: Number(form.renderCreditsLimit) || 0,
+      };
+      if (editingId) {
+        await api.admin.updatePlan(editingId, input);
+        setNotice("Subscription plan updated.");
+      } else {
+        await api.admin.createPlan(input);
+        setNotice("Subscription plan created.");
+      }
+      resetForm();
+      setShowForm(false);
+      await load();
+    });
+  };
+
+  const remove = (id: string) => {
+    void run(`delete-plan-${id}`, async () => {
+      await api.admin.deletePlan(id);
+      setNotice("Subscription plan deleted.");
+      await load();
+    });
+  };
+
+  const reorder = (id: string, direction: "up" | "down") => {
+    void run(`reorder-${id}`, async () => {
+      const res = await api.admin.reorderPlan(id, direction);
+      setPlans(res.plans);
+    });
+  };
+
+  return (
+    <div className="space-y-6">
+      <section className="studio-card p-6 sm:p-8">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-3">
+            <span className="inline-flex size-10 items-center justify-center rounded-xl bg-brand-soft text-brand"><CreditCard className="size-5" aria-hidden="true" /></span>
+            <div>
+              <p className="micro-label text-brand">Subscription Plans</p>
+              <h2 className="heading-tight text-lg font-semibold text-ink">Render credits &amp; feature toggles</h2>
+            </div>
+          </div>
+          <Button
+            variant="primary"
+            size="md"
+            onClick={() => {
+              resetForm();
+              setShowForm((v) => !v);
+            }}
+            leftIcon={<Plus className="size-4" aria-hidden="true" />}
+          >
+            {showForm ? "Close form" : "Add subscription plan"}
+          </Button>
+        </div>
+        <p className="mt-3 max-w-3xl text-sm leading-6 text-ink-muted">
+          The $0 Free Starter plan is pre-seeded. Create unlimited paid plans priced in KES and USD, then activate them on the public /pricing page.
+        </p>
+        {notice ? <p className="mt-3 inline-flex items-center gap-1.5 text-sm text-success"><CheckCircle2 className="size-4" aria-hidden="true" /> {notice}</p> : null}
+        {error ? <p role="alert" className="mt-3 text-sm text-danger">{error}</p> : null}
+
+        {showForm ? (
+          <form onSubmit={submit} className="mt-6 rounded-xl border border-line bg-workspace p-5">
+            <h3 className="heading-tight text-base font-semibold text-ink">{editingId ? "Edit subscription plan" : "Create subscription plan"}</h3>
+            <div className="mt-4 grid gap-4 lg:grid-cols-2">
+              <div>
+                <label htmlFor="plan-name" className="micro-label block">Plan name</label>
+                <input id="plan-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="studio-input mt-1.5" placeholder="Pro Studio" required />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="plan-kes" className="micro-label block">Price (KES)</label>
+                  <input id="plan-kes" type="number" min={0} step="1" value={form.priceKes ?? 0} onChange={(e) => setForm({ ...form, priceKes: Number(e.target.value) })} className="studio-input mt-1.5" />
+                </div>
+                <div>
+                  <label htmlFor="plan-usd" className="micro-label block">Price (USD)</label>
+                  <input id="plan-usd" type="number" min={0} step="0.01" value={form.priceUsd ?? 0} onChange={(e) => setForm({ ...form, priceUsd: Number(e.target.value) })} className="studio-input mt-1.5" />
+                </div>
+              </div>
+              <div>
+                <label htmlFor="plan-interval" className="micro-label block">Billing interval</label>
+                <select id="plan-interval" value={form.interval ?? "monthly"} onChange={(e) => setForm({ ...form, interval: e.target.value as "monthly" | "yearly" })} className="studio-input mt-1.5">
+                  <option value="monthly">Monthly</option>
+                  <option value="yearly">Yearly</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="plan-credits" className="micro-label block">Render credits limit (0 = unlimited)</label>
+                <input id="plan-credits" type="number" min={0} step="1" value={form.renderCreditsLimit ?? 0} onChange={(e) => setForm({ ...form, renderCreditsLimit: Number(e.target.value) })} className="studio-input mt-1.5" />
+              </div>
+              <div className="lg:col-span-2">
+                <label htmlFor="plan-description" className="micro-label block">Description</label>
+                <input id="plan-description" value={form.description ?? ""} onChange={(e) => setForm({ ...form, description: e.target.value })} className="studio-input mt-1.5" placeholder="Short summary shown on the pricing card" />
+              </div>
+              <fieldset className="lg:col-span-2">
+                <legend className="micro-label">Feature toggles</legend>
+                <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                  {([
+                    { key: "featureMechanicLab", label: "Mechanic Lab" },
+                    { key: "featureHouseDirector", label: "House Video Director" },
+                    { key: "featureSocialPosting", label: "Autonomous Social Posting" },
+                    { key: "feature4kExport", label: "4K Export" },
+                  ] as const).map((toggle) => (
+                    <label key={toggle.key} className="inline-flex items-center gap-2 rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink">
+                      <input type="checkbox" checked={Boolean(form[toggle.key])} onChange={(e) => setForm({ ...form, [toggle.key]: e.target.checked })} className="size-4 accent-brand" />
+                      {toggle.label}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              <div className="lg:col-span-2">
+                <label className="inline-flex items-center gap-2 text-sm text-ink">
+                  <input type="checkbox" checked={form.isActive ?? true} onChange={(e) => setForm({ ...form, isActive: e.target.checked })} className="size-4 accent-brand" />
+                  Active (shown on /pricing)
+                </label>
+              </div>
+            </div>
+            <div className="mt-5 flex flex-wrap gap-2">
+              <Button type="submit" variant="primary" size="md" disabled={busy === "save-plan"} leftIcon={busy === "save-plan" ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Save className="size-4" aria-hidden="true" />}>
+                {editingId ? "Save plan" : "Create plan"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="md"
+                onClick={() => {
+                  resetForm();
+                  setShowForm(false);
+                }}
+              >
+                Cancel
+              </Button>
+            </div>
+          </form>
+        ) : null}
+      </section>
+
+      {loading ? (
+        <div className="flex items-center gap-2 text-sm text-ink-muted"><Loader2 className="size-4 animate-spin" aria-hidden="true" /> Loading subscription plans…</div>
+      ) : plans.length === 0 ? (
+        <p className="text-sm text-ink-muted">No subscription plans yet.</p>
+      ) : (
+        <div className="space-y-3">
+          {plans.map((plan, index) => (
+            <section key={plan.id} className="studio-card p-5">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-semibold text-ink">{plan.name}</p>
+                    {plan.isDefault ? <span className="status-pill border-brand/30 bg-brand-soft text-brand">Free Starter</span> : null}
+                    <span className={["status-pill", plan.isActive ? "border-success/30 bg-success/10 text-success" : "border-line bg-workspace text-ink-muted"].join(" ")}>
+                      {plan.isActive ? "Active" : "Hidden"}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-ink-muted">{plan.description || "No description"}</p>
+                  <p className="mt-2 text-sm font-semibold text-ink tabular-nums">
+                    {plan.priceKes > 0 ? `KES ${plan.priceKes.toLocaleString()}` : plan.priceUsd > 0 ? `$${plan.priceUsd.toFixed(2)}` : "Free"}
+                    {plan.priceKes > 0 && plan.priceUsd > 0 ? ` · $${plan.priceUsd.toFixed(2)}` : ""}
+                    <span className="ml-1 text-xs font-normal text-ink-muted">/ {plan.interval}</span>
+                  </p>
+                  <p className="mt-1 text-xs text-ink-muted">
+                    {plan.renderCreditsLimit === 0 ? "Unlimited renders" : `${plan.renderCreditsLimit} renders / month`} ·{" "}
+                    {[
+                      plan.featureMechanicLab ? "Mechanic Lab" : null,
+                      plan.featureHouseDirector ? "House Video Director" : null,
+                      plan.featureSocialPosting ? "Autonomous Social Posting" : null,
+                      plan.feature4kExport ? "4K Export" : null,
+                    ]
+                      .filter(Boolean)
+                      .join(", ") || "Basic preview only"}
+                  </p>
+                </div>
+                <div className="flex shrink-0 flex-wrap gap-1.5">
+                  <Button variant="outline" size="sm" disabled={index === 0 || busy === `reorder-${plan.id}`} onClick={() => reorder(plan.id, "up")} aria-label="Move plan up">
+                    <ArrowUp className="size-3.5" aria-hidden="true" />
+                  </Button>
+                  <Button variant="outline" size="sm" disabled={index === plans.length - 1 || busy === `reorder-${plan.id}`} onClick={() => reorder(plan.id, "down")} aria-label="Move plan down">
+                    <ArrowDown className="size-3.5" aria-hidden="true" />
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={() => startEdit(plan)}>Edit</Button>
+                  <Button variant="outline" size="sm" disabled={plan.isDefault || busy === `delete-plan-${plan.id}`} onClick={() => remove(plan.id)} leftIcon={<Trash2 className="size-3.5" aria-hidden="true" />}>
+                    Delete
+                  </Button>
+                </div>
+              </div>
+            </section>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Security & intrusion monitor                                              */
+/* -------------------------------------------------------------------------- */
+
+const SEVERITY_STYLE: Record<string, string> = {
+  info: "border-line bg-workspace text-ink-muted",
+  warning: "border-amber-300 bg-amber-50 text-amber-700",
+  high: "border-danger/30 bg-danger/10 text-danger",
+  critical: "border-transparent bg-danger text-white",
+};
+
+const EVENT_TYPES = [
+  "ALL",
+  "LOGIN_FAILED",
+  "ADMIN_ACCESS_DENIED",
+  "RATE_LIMIT",
+  "XSS_INJECTION",
+  "CONTENT_BLOCKED",
+  "ACCOUNT_SUSPENDED",
+  "IP_BANNED",
+] as const;
+
+function SecurityMonitor() {
+  const [events, setEvents] = useState<AdminSecurityEvent[]>([]);
+  const [blockedIps, setBlockedIps] = useState<Array<{ id: string; ip: string; reason: string; createdAt: string }>>([]);
+  const [total, setTotal] = useState(0);
+  const [search, setSearch] = useState("");
+  const [eventType, setEventType] = useState<string>("ALL");
+  const [severity, setSeverity] = useState<string>("ALL");
+  const [loading, setLoading] = useState(true);
+  const { busy, error, run } = useAdminAction();
+  const [notice, setNotice] = useState<string | null>(null);
+  const [manualIp, setManualIp] = useState("");
+
+  const load = useCallback(async () => {
+    const res = await api.admin.listSecurityEvents({
+      search: search.trim() || undefined,
+      eventType: eventType === "ALL" ? undefined : eventType,
+      severity: severity === "ALL" ? undefined : severity,
+    });
+    setEvents(res.events);
+    setBlockedIps(res.blockedIps);
+    setTotal(res.total);
+  }, [search, eventType, severity]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void load()
+        .catch(() => undefined)
+        .finally(() => setLoading(false));
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [load]);
+
+  const handleBan = (event: AdminSecurityEvent, action: "ip" | "account" | "both") => {
+    void run(`ban-${event.id}`, async () => {
+      const res = await api.admin.banFromEvent(event.id, action);
+      const parts: string[] = [];
+      if (res.bannedIp) parts.push(`IP ${res.bannedIp} banned`);
+      if (res.suspendedUserId) parts.push("account suspended");
+      setNotice(parts.length > 0 ? parts.join(" · ") : "No IP or matching account to action.");
+      await load();
+    });
+  };
+
+  const banManualIp = (formEvent: FormEvent) => {
+    formEvent.preventDefault();
+    if (!manualIp.trim()) return;
+    void run("manual-ban", async () => {
+      await api.admin.createIpBlock(manualIp.trim(), "Manual ban from Security tab");
+      setNotice(`IP ${manualIp.trim()} banned.`);
+      setManualIp("");
+      await load();
+    });
+  };
+
+  const unban = (ip: string) => {
+    void run(`unban-${ip}`, async () => {
+      await api.admin.removeIpBlock(ip);
+      setNotice(`IP ${ip} unbanned.`);
+      await load();
+    });
+  };
+
+  return (
+    <div className="space-y-6">
+      <section className="studio-card p-6 sm:p-8">
+        <div className="flex items-center gap-3">
+          <span className="inline-flex size-10 items-center justify-center rounded-xl bg-danger/10 text-danger"><ShieldAlert className="size-5" aria-hidden="true" /></span>
+          <div>
+            <p className="micro-label text-danger">Security Intrusion Monitor</p>
+            <h2 className="heading-tight text-lg font-semibold text-ink">Security &amp; intrusion log</h2>
+          </div>
+        </div>
+        <p className="mt-3 max-w-3xl text-sm leading-6 text-ink-muted">
+          Automatically records failed logins, unauthorized /admin access attempts, rate-limit triggers, blocked XSS/injection payloads and prohibited content attempts.
+        </p>
+        <div className="mt-4 flex flex-col gap-2 lg:flex-row">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-faint" aria-hidden="true" />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} className="studio-input pl-9" placeholder="Search IP, user, route or details…" aria-label="Search security events" />
+          </div>
+          <select value={eventType} onChange={(e) => setEventType(e.target.value)} className="studio-input lg:w-56" aria-label="Filter event type">
+            {EVENT_TYPES.map((type) => (
+              <option key={type} value={type}>{type === "ALL" ? "All event types" : type}</option>
+            ))}
+          </select>
+          <select value={severity} onChange={(e) => setSeverity(e.target.value)} className="studio-input lg:w-44" aria-label="Filter severity">
+            <option value="ALL">All severities</option>
+            <option value="info">info</option>
+            <option value="warning">warning</option>
+            <option value="high">high</option>
+            <option value="critical">critical</option>
+          </select>
+          <Button variant="outline" size="md" onClick={() => void load()} leftIcon={<RefreshCw className="size-4" aria-hidden="true" />}>Refresh</Button>
+        </div>
+        {notice ? <p className="mt-3 inline-flex items-center gap-1.5 text-sm text-success"><CheckCircle2 className="size-4" aria-hidden="true" /> {notice}</p> : null}
+        {error ? <p role="alert" className="mt-3 text-sm text-danger">{error}</p> : null}
+
+        <div className="mt-5 overflow-x-auto">
+          {loading ? (
+            <div className="flex items-center gap-2 text-sm text-ink-muted"><Loader2 className="size-4 animate-spin" aria-hidden="true" /> Loading security events…</div>
+          ) : events.length === 0 ? (
+            <p className="text-sm text-ink-muted">No security events recorded yet.</p>
+          ) : (
+            <table className="w-full min-w-[900px] text-left text-xs">
+              <thead>
+                <tr className="border-b border-line text-ink-muted">
+                  <th className="py-2 pr-3 font-semibold">Timestamp</th>
+                  <th className="py-2 pr-3 font-semibold">Event</th>
+                  <th className="py-2 pr-3 font-semibold">Severity</th>
+                  <th className="py-2 pr-3 font-semibold">IP</th>
+                  <th className="py-2 pr-3 font-semibold">User / Email</th>
+                  <th className="py-2 pr-3 font-semibold">Route</th>
+                  <th className="py-2 pr-3 font-semibold">Details</th>
+                  <th className="py-2 font-semibold">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {events.map((event) => (
+                  <tr key={event.id} className="border-b border-line/60 align-top">
+                    <td className="py-2.5 pr-3 whitespace-nowrap text-ink-muted">{new Date(event.createdAt).toLocaleString()}</td>
+                    <td className="py-2.5 pr-3 font-semibold text-ink">{event.eventType}</td>
+                    <td className="py-2.5 pr-3">
+                      <span className={["status-pill", SEVERITY_STYLE[event.severity] ?? SEVERITY_STYLE.info].join(" ")}>{event.severity}</span>
+                    </td>
+                    <td className="py-2.5 pr-3 font-mono text-[11px] text-ink">{event.ipAddress || "—"}</td>
+                    <td className="py-2.5 pr-3 text-ink">{event.attemptedEmailOrUser || "—"}</td>
+                    <td className="py-2.5 pr-3 font-mono text-[11px] text-ink-muted">{event.targetRoute || "—"}</td>
+                    <td className="max-w-[240px] py-2.5 pr-3 text-ink-muted">{event.details || "—"}</td>
+                    <td className="py-2.5">
+                      <div className="flex flex-wrap gap-1.5">
+                        <Button variant="outline" size="sm" disabled={!event.ipAddress || busy === `ban-${event.id}`} onClick={() => handleBan(event, "ip")} leftIcon={<Ban className="size-3.5" aria-hidden="true" />}>
+                          Ban IP
+                        </Button>
+                        <Button variant="outline" size="sm" disabled={!event.attemptedEmailOrUser || busy === `ban-${event.id}`} onClick={() => handleBan(event, "account")}>
+                          Suspend Account
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+        {total > events.length ? <p className="mt-2 text-xs text-ink-muted">Showing latest {events.length} of {total} events.</p> : null}
+      </section>
+
+      <section className="studio-card p-6 sm:p-8">
+        <div className="flex items-center gap-3">
+          <span className="inline-flex size-10 items-center justify-center rounded-xl bg-danger/10 text-danger"><Ban className="size-5" aria-hidden="true" /></span>
+          <div>
+            <p className="micro-label text-danger">Blocked IPs</p>
+            <h2 className="heading-tight text-lg font-semibold text-ink">IP ban list</h2>
+          </div>
+        </div>
+        <form onSubmit={banManualIp} className="mt-4 flex flex-col gap-2 sm:flex-row">
+          <input value={manualIp} onChange={(e) => setManualIp(e.target.value)} className="studio-input flex-1" placeholder="1.2.3.4" aria-label="IP address to ban" />
+          <Button type="submit" variant="primary" size="md" disabled={busy === "manual-ban" || !manualIp.trim()} leftIcon={<Ban className="size-4" aria-hidden="true" />}>Ban IP</Button>
+        </form>
+        {blockedIps.length === 0 ? (
+          <p className="mt-4 text-sm text-ink-muted">No blocked IPs.</p>
+        ) : (
+          <ul className="mt-4 space-y-2">
+            {blockedIps.map((block) => (
+              <li key={block.id} className="flex items-center justify-between gap-3 rounded-lg border border-line bg-workspace px-3 py-2 text-xs">
+                <div>
+                  <p className="font-mono font-semibold text-ink">{block.ip}</p>
+                  <p className="text-ink-muted">{block.reason || "No reason"} · {new Date(block.createdAt).toLocaleString()}</p>
+                </div>
+                <Button variant="outline" size="sm" disabled={busy === `unban-${block.ip}`} onClick={() => unban(block.ip)}>Unban</Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Content moderation & prohibited keywords (weapons safety filter)          */
+/* -------------------------------------------------------------------------- */
+
+function BlockedKeywordsManager() {
+  const [keywords, setKeywords] = useState<AdminBlockedKeyword[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [phrase, setPhrase] = useState("");
+  const [category, setCategory] = useState<"WEAPONS_VIOLENCE" | "XSS_INJECTION" | "OTHER">("WEAPONS_VIOLENCE");
+  const [search, setSearch] = useState("");
+  const { busy, error, run } = useAdminAction();
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    const res = await api.admin.listBlockedKeywords();
+    setKeywords(res.keywords);
+  }, []);
+  useEffect(() => {
+    void load()
+      .catch(() => undefined)
+      .finally(() => setLoading(false));
+  }, [load]);
+
+  const add = (event: FormEvent) => {
+    event.preventDefault();
+    if (!phrase.trim()) return;
+    void run("add-keyword", async () => {
+      await api.admin.createBlockedKeyword({ phrase: phrase.trim(), category });
+      setNotice(`Added "${phrase.trim()}" to the prohibited filter.`);
+      setPhrase("");
+      await load();
+    });
+  };
+
+  const toggle = (keyword: AdminBlockedKeyword) => {
+    void run(`toggle-kw-${keyword.id}`, async () => {
+      await api.admin.updateBlockedKeyword(keyword.id, { isActive: !keyword.isActive });
+      await load();
+    });
+  };
+
+  const remove = (keyword: AdminBlockedKeyword) => {
+    void run(`del-kw-${keyword.id}`, async () => {
+      await api.admin.deleteBlockedKeyword(keyword.id);
+      setNotice(`Removed "${keyword.phrase}".`);
+      await load();
+    });
+  };
+
+  const filtered = keywords.filter((keyword) =>
+    !search.trim() ? true : keyword.phrase.toLowerCase().includes(search.trim().toLowerCase()) || keyword.category.toLowerCase().includes(search.trim().toLowerCase()),
+  );
+
+  return (
+    <section className="studio-card p-6 sm:p-8">
+      <div className="flex items-center gap-3">
+        <span className="inline-flex size-10 items-center justify-center rounded-xl bg-brand-soft text-brand"><ShieldCheck className="size-5" aria-hidden="true" /></span>
+        <div>
+          <p className="micro-label text-brand">Content Moderation</p>
+          <h2 className="heading-tight text-lg font-semibold text-ink">Prohibited keywords &amp; weapons safety filter</h2>
+        </div>
+      </div>
+      <p className="mt-3 max-w-3xl text-sm leading-6 text-ink-muted">
+        Any AI prompt, upload description or social comment containing these terms is blocked automatically and logged in the security monitor above. Pre-seeded with weapon/violence terms and XSS/injection payloads — fully editable.
+      </p>
+
+      <form onSubmit={add} className="mt-4 flex flex-col gap-2 sm:flex-row">
+        <input value={phrase} onChange={(e) => setPhrase(e.target.value)} className="studio-input flex-1" placeholder="Add a restricted word or phrase…" aria-label="New prohibited keyword" />
+        <select value={category} onChange={(e) => setCategory(e.target.value as "WEAPONS_VIOLENCE" | "XSS_INJECTION" | "OTHER")} className="studio-input sm:w-56" aria-label="Keyword category">
+          <option value="WEAPONS_VIOLENCE">Weapons &amp; Violence</option>
+          <option value="XSS_INJECTION">XSS / Injection</option>
+          <option value="OTHER">Other</option>
+        </select>
+        <Button type="submit" variant="primary" size="md" disabled={busy === "add-keyword" || !phrase.trim()} leftIcon={<Plus className="size-4" aria-hidden="true" />}>Add keyword</Button>
+      </form>
+      {notice ? <p className="mt-3 inline-flex items-center gap-1.5 text-sm text-success"><CheckCircle2 className="size-4" aria-hidden="true" /> {notice}</p> : null}
+      {error ? <p role="alert" className="mt-3 text-sm text-danger">{error}</p> : null}
+
+      <div className="relative mt-4">
+        <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-faint" aria-hidden="true" />
+        <input value={search} onChange={(e) => setSearch(e.target.value)} className="studio-input pl-9" placeholder="Filter keywords…" aria-label="Filter prohibited keywords" />
+      </div>
+
+      {loading ? (
+        <div className="mt-4 flex items-center gap-2 text-sm text-ink-muted"><Loader2 className="size-4 animate-spin" aria-hidden="true" /> Loading prohibited keywords…</div>
+      ) : filtered.length === 0 ? (
+        <p className="mt-4 text-sm text-ink-muted">No matching keywords.</p>
+      ) : (
+        <ul className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {filtered.map((keyword) => (
+            <li key={keyword.id} className="flex items-center justify-between gap-2 rounded-lg border border-line bg-workspace px-3 py-2">
+              <div className="min-w-0">
+                <p className="truncate text-xs font-semibold text-ink">{keyword.phrase}</p>
+                <p className="text-[10px] uppercase tracking-wide text-ink-faint">{keyword.category.replace("_", " ")}{keyword.isSeeded ? " · seeded" : ""}</p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => toggle(keyword)}
+                  disabled={busy === `toggle-kw-${keyword.id}`}
+                  className={["rounded-md px-2 py-1 text-[10px] font-semibold studio-transition", keyword.isActive ? "bg-success/15 text-success" : "bg-white text-ink-muted hover:text-ink"].join(" ")}
+                >
+                  {keyword.isActive ? "Active" : "Paused"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => remove(keyword)}
+                  disabled={busy === `del-kw-${keyword.id}`}
+                  className="rounded-md p-1 text-ink-muted studio-transition hover:text-danger"
+                  aria-label={`Remove ${keyword.phrase}`}
+                >
+                  <Trash2 className="size-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }

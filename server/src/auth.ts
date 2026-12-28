@@ -10,6 +10,7 @@ import {
   storeSession,
 } from "./redis.js";
 import { newToken } from "./crypto.js";
+import { logSecurityEvent } from "./services/security.js";
 
 export interface SessionUser {
   id: string;
@@ -116,10 +117,27 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
 export async function requireAdmin(req: Request, res: Response, next: NextFunction) {
   const user = await readSession(req);
   if (!user) {
+    // Security intrusion monitor: unauthenticated /admin probe.
+    void logSecurityEvent({
+      eventType: "ADMIN_ACCESS_DENIED",
+      severity: "high",
+      req,
+      targetRoute: req.originalUrl,
+      details: "Unauthenticated request to an administrator endpoint",
+    });
     res.status(401).json({ error: "Authentication required" });
     return;
   }
   if (!user.isAdmin) {
+    // Security intrusion monitor: authenticated non-admin tried to access /admin.
+    void logSecurityEvent({
+      eventType: "ADMIN_ACCESS_DENIED",
+      severity: "high",
+      req,
+      attemptedEmailOrUser: user.email || user.username,
+      targetRoute: req.originalUrl,
+      details: `Non-admin user ${user.username} attempted to access an administrator endpoint`,
+    });
     res.status(403).json({ error: "Administrator access required" });
     return;
   }

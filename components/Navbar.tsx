@@ -76,6 +76,9 @@ export default function Navbar() {
             <Link to="/studio" className={linkClass("/studio")}>
               House Studio
             </Link>
+            <Link to="/pricing" className={linkClass("/pricing")}>
+              Pricing
+            </Link>
             {isSignedIn ? (
               <>
                 <Link to="/projects" className={linkClass("/projects")}>

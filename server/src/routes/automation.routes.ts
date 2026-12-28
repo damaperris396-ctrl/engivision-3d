@@ -10,6 +10,7 @@ import { seedSampleVideosForUser } from "../seed-bootstrap.js";
 import { putObject } from "../storage.js";
 import { isStorageConfigured } from "../config.js";
 import { notifyManualModeActivated } from "../services/alerts.js";
+import { checkProhibitedContent, scanBodyForInjection } from "../services/security.js";
 
 export const videosRouter = Router();
 export const postsRouter = Router();
@@ -52,9 +53,22 @@ const uploadVideoSchema = z.object({
 });
 
 videosRouter.post("/upload", requireAuth, async (req, res) => {
+  if (scanBodyForInjection(req, "videos/upload")) {
+    res.status(400).json({ error: "Request rejected: unsafe input detected" });
+    return;
+  }
   const parsed = uploadVideoSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid input", details: parsed.error.flatten() });
+    return;
+  }
+  const blockedCheck = await checkProhibitedContent(`${parsed.data.title} ${parsed.data.fileName ?? ""}`, {
+    source: "video upload description",
+    req,
+    userId: req.user!.id,
+  });
+  if (blockedCheck.blocked) {
+    res.status(422).json({ error: "This content violates our prohibited content & weapons safety policy and was blocked.", keyword: blockedCheck.keyword });
     return;
   }
   const data = parsed.data;
@@ -114,6 +128,15 @@ videosRouter.post("/generate", requireAuth, async (req, res) => {
   const parsed = generateVideoSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid input" });
+    return;
+  }
+  const blockedCheck = await checkProhibitedContent(`${parsed.data.title ?? ""}`, {
+    source: "video generation prompt",
+    req,
+    userId: req.user!.id,
+  });
+  if (blockedCheck.blocked) {
+    res.status(422).json({ error: "This content violates our prohibited content & weapons safety policy and was blocked.", keyword: blockedCheck.keyword });
     return;
   }
   const project = await prisma.project.findUnique({ where: { id: parsed.data.projectId } });
@@ -193,12 +216,24 @@ postsRouter.get("/", requireAuth, async (req, res) => {
 });
 
 postsRouter.post("/", requireAuth, async (req, res) => {
+  if (scanBodyForInjection(req, "posts/create")) {
+    res.status(400).json({ error: "Request rejected: unsafe input detected" });
+    return;
+  }
   const parsed = createPostSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid input", details: parsed.error.flatten() });
     return;
   }
   const data = parsed.data;
+  const blockedCheck = await checkProhibitedContent(
+    `${data.caption ?? ""} ${data.commentText ?? ""} ${(data.hashtags ?? []).join(" ")}`,
+    { source: "scheduled post caption/comment", req, userId: req.user!.id },
+  );
+  if (blockedCheck.blocked) {
+    res.status(422).json({ error: "This content violates our prohibited content & weapons safety policy and was blocked.", keyword: blockedCheck.keyword });
+    return;
+  }
   const [video, accounts] = await Promise.all([
     prisma.socialVideo.findUnique({ where: { id: data.videoId } }),
     prisma.socialAccount.findMany({ where: { id: { in: data.accountIds }, userId: req.user!.id } }),
@@ -260,6 +295,15 @@ postsRouter.patch("/:id", requireAuth, async (req, res) => {
     return;
   }
   const data = parsed.data;
+  const blockedCheck = await checkProhibitedContent(`${data.caption ?? ""} ${data.commentText ?? ""} ${(data.hashtags ?? []).join(" ")}`, {
+    source: "scheduled post caption/comment",
+    req,
+    userId: req.user!.id,
+  });
+  if (blockedCheck.blocked) {
+    res.status(422).json({ error: "This content violates our prohibited content & weapons safety policy and was blocked.", keyword: blockedCheck.keyword });
+    return;
+  }
   const updated = await prisma.scheduledPost.update({
     where: { id: post.id },
     data: {
@@ -385,6 +429,15 @@ settingsRouter.put("/", requireAuth, async (req, res) => {
       ? { firstComment: cleanText(parsed.data.firstComment, 500) }
       : {}),
   };
+  const blockedCheck = await checkProhibitedContent(`${parsed.data.firstComment ?? ""} ${parsed.data.commentGuidelines ?? ""}`, {
+    source: "automation comment settings",
+    req,
+    userId: req.user!.id,
+  });
+  if (blockedCheck.blocked) {
+    res.status(422).json({ error: "This content violates our prohibited content & weapons safety policy and was blocked.", keyword: blockedCheck.keyword });
+    return;
+  }
   const existingSettings = await prisma.appSetting.findUnique({
     where: { userId: req.user!.id },
     select: { operationMode: true },

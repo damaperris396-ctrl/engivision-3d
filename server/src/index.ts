@@ -17,8 +17,10 @@ import { socialRouter } from "./routes/social.routes.js";
 import { adminRouter } from "./routes/admin.routes.js";
 import { publicRouter } from "./routes/public.routes.js";
 import { autonomyRouter, adminModelRouter } from "./routes/autonomy.routes.js";
+import { paymentsRouter } from "./routes/payments.routes.js";
 import { registerJobs } from "./worker/jobs.js";
 import { rateLimit } from "./redis.js";
+import { clientIp, ipBanMiddleware, logSecurityEvent } from "./services/security.js";
 
 const app = express();
 
@@ -62,7 +64,17 @@ app.use(
   }),
 );
 app.use(cookieParser());
-app.use(express.json({ limit: "25mb" }));
+// Capture raw JSON bytes for payment webhook HMAC verification (Paystack/PayPal).
+app.use(
+  express.json({
+    limit: "25mb",
+    verify: (req, _res, buf) => {
+      (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+    },
+  }),
+);
+// Reject requests from one-click banned IPs (Security tab → Ban IP).
+app.use(ipBanMiddleware);
 
 // Load balancer / container healthcheck + readiness indicator.
 app.get("/health", (_req, res) => {
@@ -74,11 +86,20 @@ app.get("/api/health", (_req, res) => {
 
 // Redis-backed API rate limiting (auth endpoints add a tighter per-IP limit).
 app.use("/api", async (req, res, next) => {
-  const ip = req.ip ?? "unknown";
+  const ip = clientIp(req);
   const result = await rateLimit(`api:${ip}`, config.rateLimit.apiMax, config.rateLimit.windowSeconds);
   res.setHeader("X-RateLimit-Remaining", String(result.remaining));
   if (!result.allowed) {
     res.setHeader("Retry-After", String(result.retryAfterSeconds));
+    // Security intrusion monitor: log rate-limit triggers.
+    void logSecurityEvent({
+      eventType: "RATE_LIMIT",
+      severity: "warning",
+      req,
+      ipAddress: ip,
+      targetRoute: req.originalUrl,
+      details: `API rate limit exceeded (${config.rateLimit.apiMax}/${config.rateLimit.windowSeconds}s)`,
+    });
     res.status(429).json({ error: "Too many requests. Please slow down." });
     return;
   }
@@ -86,6 +107,7 @@ app.use("/api", async (req, res, next) => {
 });
 
 app.use("/api/public", publicRouter);
+app.use("/api/payments", paymentsRouter);
 app.use("/api/auth", authRouter);
 app.use("/api/projects", projectsRouter);
 app.use("/api/social", socialRouter);

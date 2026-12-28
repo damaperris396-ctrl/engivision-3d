@@ -1,4 +1,4 @@
-export const MAX_FILE_SIZE_MB = 10;
+﻿export const MAX_FILE_SIZE_MB = 10;
 
 export const ALLOWED_MIME_TYPES = [
   'image/jpeg',

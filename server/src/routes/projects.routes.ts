@@ -7,6 +7,7 @@ import { prisma } from "../db.js";
 import { CACHE_PREFIX, cacheGet, cachePurge, cacheSet } from "../redis.js";
 import { cleanText } from "../sanitize.js";
 import { deleteObjects, putObject } from "../storage.js";
+import { checkProhibitedContent, scanBodyForInjection } from "../services/security.js";
 
 export const projectsRouter = Router();
 
@@ -119,9 +120,23 @@ projectsRouter.get("/:id", optionalAuth, async (req, res) => {
 });
 
 projectsRouter.post("/", requireAuth, async (req, res) => {
+  if (scanBodyForInjection(req, "projects/create")) {
+    res.status(400).json({ error: "Request rejected: unsafe input detected" });
+    return;
+  }
   const parsed = createSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid input", details: parsed.error.flatten() });
+    return;
+  }
+  // Content & weapons safety filter: block prohibited upload descriptions / prompts.
+  const blockedCheck = await checkProhibitedContent(`${parsed.data.name} ${parsed.data.style ?? ""}`, {
+    source: "project upload description",
+    req,
+    userId: req.user!.id,
+  });
+  if (blockedCheck.blocked) {
+    res.status(422).json({ error: "This content violates our prohibited content & weapons safety policy and was blocked.", keyword: blockedCheck.keyword });
     return;
   }
   const userId = req.user!.id;
@@ -158,9 +173,22 @@ projectsRouter.post("/", requireAuth, async (req, res) => {
 });
 
 projectsRouter.patch("/:id", requireAuth, async (req, res) => {
+  if (scanBodyForInjection(req, "projects/update")) {
+    res.status(400).json({ error: "Request rejected: unsafe input detected" });
+    return;
+  }
   const parsed = updateSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid input" });
+    return;
+  }
+  const blockedCheck = await checkProhibitedContent(`${parsed.data.name ?? ""} ${parsed.data.style ?? ""}`, {
+    source: "project update description",
+    req,
+    userId: req.user!.id,
+  });
+  if (blockedCheck.blocked) {
+    res.status(422).json({ error: "This content violates our prohibited content & weapons safety policy and was blocked.", keyword: blockedCheck.keyword });
     return;
   }
   const existing = await prisma.project.findUnique({ where: { id: req.params.id } });

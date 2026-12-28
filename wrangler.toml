@@ -11,7 +11,7 @@
 # API URL:  set VITE_API_URL at build time (e.g. https://api.roomify.studio)
 
 name = "engivision-3d"
-compatibility_date = "2026-11-01"
+compatibility_date = "2025-12-01"
 compatibility_flags = ["nodejs_compat"]
 
 [build]

@@ -15,6 +15,7 @@ import { hashPassword, verifyPassword } from "../crypto.js";
 import { prisma } from "../db.js";
 import { rateLimit } from "../redis.js";
 import { cleanText } from "../sanitize.js";
+import { logSecurityEvent } from "../services/security.js";
 
 export const authRouter = Router();
 
@@ -38,6 +39,14 @@ async function authRateLimit(req: Request, res: Response): Promise<boolean> {
   const ip = req.ip ?? "unknown";
   const result = await rateLimit(`auth:${ip}`, 20, 60);
   if (!result.allowed) {
+    void logSecurityEvent({
+      eventType: "RATE_LIMIT",
+      severity: "warning",
+      req,
+      ipAddress: ip,
+      targetRoute: req.originalUrl,
+      details: "Auth endpoint rate limit exceeded (20/min)",
+    });
     res.status(429).json({ error: "Too many attempts. Please try again shortly." });
     return false;
   }
@@ -102,10 +111,27 @@ authRouter.post("/login", async (req, res) => {
   const email = parsed.data.email.trim().toLowerCase();
   const user = await prisma.user.findUnique({ where: { email } });
   if (!user || !(await verifyPassword(parsed.data.password, user.passwordHash))) {
+    // Security intrusion monitor: log every failed login attempt.
+    void logSecurityEvent({
+      eventType: "LOGIN_FAILED",
+      severity: "warning",
+      req,
+      attemptedEmailOrUser: email,
+      targetRoute: req.originalUrl,
+      details: user ? "Incorrect password" : "Unknown account email",
+    });
     res.status(401).json({ error: "Incorrect email or password" });
     return;
   }
   if (user.status !== "ACTIVE") {
+    void logSecurityEvent({
+      eventType: "ACCOUNT_SUSPENDED",
+      severity: "warning",
+      req,
+      attemptedEmailOrUser: email,
+      targetRoute: req.originalUrl,
+      details: "Login attempt on a suspended account",
+    });
     res.status(403).json({ error: "This account has been suspended" });
     return;
   }

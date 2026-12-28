@@ -64,6 +64,10 @@ export const CACHE_PREFIX = {
   publicSettings: "roomify:cache:public-settings",
   siteSettings: "roomify:cache:site-settings",
   aiPresetsPublic: "roomify:cache:ai-presets-public",
+  paymentGateways: "roomify:cache:payment-gateways",
+  pricingPlans: "roomify:cache:pricing-plans",
+  blockedKeywords: "roomify:cache:blocked-keywords",
+  ipBlocks: "roomify:cache:ip-blocks",
 } as const;
 
 export async function cacheGet<T>(key: string): Promise<T | null> {

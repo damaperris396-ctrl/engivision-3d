@@ -4,6 +4,7 @@ import { prisma } from "../db.js";
 import { cacheGet, cacheSet, getRedis } from "../redis.js";
 import { runWithFailover } from "./aiModelRouter.js";
 import { config } from "../config.js";
+import { checkProhibitedContent } from "./security.js";
 
 /**
  * Drip-fed niche video commenter.
@@ -261,11 +262,18 @@ Rules: be specific and value-adding; never mention our product, links, or hashta
       return { ok: response.ok, status: response.status, data: json.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? "" };
     });
     const text = data.trim().replace(/^["']|["']$/g, "");
-    if (text.length > 10) return text.slice(0, 400);
+    if (text.length > 10) {
+      // Content & weapons safety filter: never ship a generated comment that
+      // matched a prohibited keyword.
+      const check = await checkProhibitedContent(text, { source: "drip niche comment generation" });
+      if (!check.blocked) return text.slice(0, 400);
+    }
   } catch {
     // fall through to the deterministic template
   }
-  return fallbackNicheComment(nicheKeywords[0] ?? "layout");
+  const fallback = fallbackNicheComment(nicheKeywords[0] ?? "layout");
+  const fallbackCheck = await checkProhibitedContent(fallback, { source: "drip niche comment fallback" });
+  return fallbackCheck.blocked ? "Great floor plan — the proportions really open up the space." : fallback;
 }
 
 export { todayKey };

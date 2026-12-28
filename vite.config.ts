@@ -4,6 +4,11 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 
 export default defineConfig({
+  // Do not recursively empty the whole `build/` directory before building.
+  // On Windows/OneDrive a stale `build/server` folder can carry a deny ACL
+  // that makes `rm -rf build` throw ENOTEMPTY, which aborts the SPA build.
+  // Vite still overwrites `build/client` contents on every build.
+  build: { emptyOutDir: false },
   plugins: [tailwindcss(), reactRouter()],
   resolve: {
     // Mirrors tsconfig.json `paths` so `~/...` resolves to `app/...`.
